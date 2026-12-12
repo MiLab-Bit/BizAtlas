@@ -34,8 +34,10 @@ requires = ["setuptools>=75.0.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
+# hermes_core 是从 /opt/shared/hermes_core 同步进仓库的共享库副本（LLM 网关 /
+# 配额 / Temporal 模板），随仓库分发以保证离线可跑与 CI 可复现。
 where = ["packages", "apps"]
-include = ["bizatlas*", "apps*"]
+include = ["bizatlas*", "apps*", "hermes_core*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

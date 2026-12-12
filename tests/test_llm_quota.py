@@ -8,14 +8,9 @@ bizatlas.llm.client 现已委托 hermes_core.gateway.Gateway；本测试只替�
 """
 from __future__ import annotations
 
-import sys
 from types import SimpleNamespace
 
 import pytest
-
-for _p in ("/opt/bizatlas/packages", "/opt/shared"):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
 import bizatlas.llm.client as client  # noqa: E402
 from bizatlas.llm.client import (  # noqa: E402

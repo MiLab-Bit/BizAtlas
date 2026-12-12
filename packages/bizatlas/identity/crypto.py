@@ -10,7 +10,11 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-_KEY_PATH = os.environ.get("BIZATLAS_CRYPTO_KEY_PATH") or "/opt/bizatlas/data/.crypto_key"
+from bizatlas.config import ROOT
+
+# 默认落在仓库 data 目录（与 bizatlas_db_path 同源），不再写死 /opt/bizatlas：
+# 写死会让任何非生产安装（CI、本地、容器其他挂载点）在 import 期就 PermissionError。
+_KEY_PATH = os.environ.get("BIZATLAS_CRYPTO_KEY_PATH") or str(ROOT / "data" / ".crypto_key")
 
 
 def _load_key() -> bytes:
