@@ -72,3 +72,30 @@ def test_empty_registry_and_idempotency_parameter_conflict(tmp_path):
             org_id="org-test", source_id="s", record_type="financial", mode="range",
             request={"since": "2026-02-01", "until": "2026-02-02"}, idempotency_key="fixed",
         )
+
+
+def test_registry_accepts_xml_adapter_and_builds_connector(tmp_path):
+    """文档写了 xml_file 就必须能从 YAML 加载，否则只能靠手工构造绕过配置校验。"""
+    from bizatlas.pipeline.connectors import XMLFileConnector, build_connector
+
+    path = tmp_path / "sources.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "sources": [
+                    {
+                        "id": "registry_xml",
+                        "adapter": "xml_file",
+                        "path": "registry.xml",
+                        "datasets": {"financial": {}},
+                    }
+                ]
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+    registry = PipelineRegistry.load(path)
+    spec = registry.get("registry_xml")
+    assert spec.adapter == "xml_file"
+    assert isinstance(build_connector(spec, "financial"), XMLFileConnector)

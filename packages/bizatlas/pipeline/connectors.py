@@ -406,26 +406,57 @@ def _xml_value(element: ET.Element) -> Any:
     return node
 
 
-_XML_CONTAINER_TAGS = frozenset(
-    {"record", "records", "item", "items", "entry", "entries", "row", "rows"}
-)
+_XML_ITEM_TAGS = frozenset({"record", "item", "entry", "row"})
+_XML_CONTAINER_TAGS = frozenset({"records", "items", "entries", "rows", "data"})
 
 
 def _xml_unwrap_records(value: Any) -> Any:
-    """<records><record>…</record></records> 这类单层包裹摊平成列表。
+    """<records><record>…</record></records> 这类包裹摊平成列表。
 
-    单条记录时同名子元素不会变成列表，这里统一成「一条也是列表」，避免结构随条数变化。
+    单条记录时同名子元素不会变成列表，这里统一成「一条也是列表」，结构不随条数变化。
+    容器常带元数据（``<records total="2">``），所以不看「是否只有一个键」；但 ``data``
+    这类键在业务文档里也可能是分节（``<data><company>…``），只有里面确实是记录项时才摊平。
     """
     if isinstance(value, list):
         return value
-    if isinstance(value, dict) and len(value) == 1:
-        key, inner = next(iter(value.items()))
-        if key.lower() in _XML_CONTAINER_TAGS:
+    if not isinstance(value, dict):
+        return value
+    for key, inner in value.items():
+        tag = key.lower()
+        if tag in _XML_ITEM_TAGS:
             if isinstance(inner, list):
                 return inner
             if isinstance(inner, dict):
                 return [inner]
+        if tag in _XML_CONTAINER_TAGS:
+            if isinstance(inner, list) and all(isinstance(item, dict) for item in inner):
+                return inner
+            if (
+                isinstance(inner, dict)
+                and inner
+                and all(item.lower() in _XML_ITEM_TAGS for item in inner)
+            ):
+                return _xml_unwrap_records(inner)
     return value
+
+
+_XML_WRAPPER_TAGS = frozenset({"data", "response", "result", "payload", "root", "body"})
+
+
+def _xml_unwrap_document(mapping: Any) -> Any:
+    """<response><data>…</data></response> 这类外层信封解掉，只留业务内容。
+
+    但「data」本身也可能是记录列表键，所以只有它的值是对象（而非列表）时才当信封。
+    """
+    for _ in range(3):
+        if not isinstance(mapping, dict) or len(mapping) != 1:
+            break
+        key, inner = next(iter(mapping.items()))
+        if key.lower() in _XML_WRAPPER_TAGS and isinstance(inner, dict):
+            mapping = inner
+            continue
+        break
+    return mapping
 
 
 class XMLFileConnector(JSONFileConnector):
@@ -450,7 +481,7 @@ class XMLFileConnector(JSONFileConnector):
             root = ET.fromstring(text)
         except ET.ParseError as exc:
             raise SchemaDriftError(f"XML 数据文件无法解析: {path}") from exc
-        mapping = _xml_unwrap_records(_xml_value(root))
+        mapping = _xml_unwrap_document(_xml_unwrap_records(_xml_value(root)))
         if isinstance(mapping, dict):
             # 分节文档 <data><financial><item>…</item></financial></data>：每节内层也摊平
             for key, value in list(mapping.items()):

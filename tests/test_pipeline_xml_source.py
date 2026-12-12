@@ -146,3 +146,30 @@ def test_xml_source_syncs_end_to_end(tmp_path, monkeypatch):
     finally:
         conn.close()
     assert [item["value"] for item in history] == [100]
+
+
+def test_container_with_metadata_is_still_unwrapped(tmp_path):
+    """<records total="2"> 这类容器带属性时也必须能摊平，否则整份快照读不出来。"""
+    _write(
+        tmp_path,
+        """<records total="2">
+          <record><record_id>f1</record_id><revenue>100</revenue></record>
+          <record><record_id>f2</record_id><revenue>80</revenue></record>
+        </records>""",
+    )
+    page = build_connector(_spec(tmp_path), "financial").read_page(PageRequest(limit=10))
+    assert [row["record_id"] for row in page.records] == ["f1", "f2"]
+
+
+def test_data_wrapping_sections_is_not_flattened(tmp_path):
+    """<data><company>… 是分节文档，不是记录容器，别被 data 键误导。"""
+    _write(
+        tmp_path,
+        """<response>
+          <data>
+            <financial><item><record_id>f1</record_id><revenue>100</revenue></item></financial>
+          </data>
+        </response>""",
+    )
+    page = build_connector(_spec(tmp_path), "financial").read_page(PageRequest(limit=10))
+    assert page.records == [{"record_id": "f1", "revenue": "100"}]
