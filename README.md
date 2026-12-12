@@ -35,6 +35,7 @@
 | 📝 **信用评估报告** | 一页摘要 + 完整报告，导出 Markdown / Word / PDF |
 | 🧪 **压力测试与归因** | 行业下行 / 大客户流失情景推演，评分归因到具体指标与规则命中 |
 | 🔄 **三级数据降级** | 实时 → 缓存 → 估算，单源故障不中断分析，每字段标注 `tier / source / confidence` |
+| 🔌 **多源增量接入** | CSV / JSON / XML 快照与 HTTP JSON API 统一归一化；游标断点续传、失败隔离重放、入库后可核验 |
 | ✅ **贷前尽调流程** | 清单 → 研判 → 报告 → 人工确认提交 |
 
 ### 为什么是商舆，而不是又一个聊天机器人
@@ -54,6 +55,7 @@
 | UI 基座 | Radix UI 原语 + CVA + clsx + tailwind-merge（shadcn 模式，源码分发、代码归自己） |
 | 可视化 | ECharts 5（五维雷达/混合图表）+ React Flow（担保链图谱）+ 可拖拽分栏面板 |
 | 后端 | FastAPI · Pydantic v2 · PDF/Excel/Word 解析 · Fernet 加密 |
+| 数据管道 | SQLite（WAL）· 分批提交 · 运行/记录/目标行三层核验 · 指标版本留痕 |
 |  Schema 校验 | Zod |
 
 **工程特色**：
@@ -62,6 +64,16 @@
 - **服务端状态与 UI 状态分离**：报告/任务归 TanStack Query，面板折叠/筛选器归 Zustand
 - **依赖分组打包**：vendor 按 react / charts / graph / radix / misc 分组，缓存粒度到库一级
 - **pnpm monorepo**：apps/api + apps/web + apps/miniprogram，Web + 微信小程序双端共享契约
+- **数据可以慢，但不能说不清**：每次同步都落「运行 → 标准记录 → 真实业务行」三层证据，核验能回答三件事——该在的行在不在、值对不对、被后续运行取代了没有；指标按运行留版本，覆盖写之后仍能追「上一版是多少、哪次改的」
+- **规模是测出来的，不是估出来的**：台账 50 万行时核验 0.014 s（缺索引时是 291 s），35 MB XML 快照首屏 12 ms、内存增量约 1 MB（整份读入时是 2.7 s / +240 MB），基准脚本与结论见 [docs/PIPELINE_SCALE.md](docs/PIPELINE_SCALE.md)
+
+---
+
+## 文档
+
+- [数据管道](docs/DATA_PIPELINE.md)：适配器形态、核验判据、隔离与重放、指标留痕
+- [管道规模实测](docs/PIPELINE_SCALE.md)：台账 / 历史表 / XML 在真实量级下的边界与取舍
+- [部署](docs/DEPLOY.md) · [组织迁移](docs/ORG_MIGRATION.md)
 
 ---
 
