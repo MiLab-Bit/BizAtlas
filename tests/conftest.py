@@ -84,3 +84,15 @@ def auth_disabled_env():
         else:
             os.environ[k] = v
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _default_tenant():
+    """离线测试默认落在演示组织：repo 层不再允许「无租户」查询。"""
+    from bizatlas.tenancy.context import ANONYMOUS_ORG_ID, reset_tenant, set_tenant
+
+    token = set_tenant(ANONYMOUS_ORG_ID)
+    try:
+        yield ANONYMOUS_ORG_ID
+    finally:
+        reset_tenant(token)

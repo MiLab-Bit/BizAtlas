@@ -28,6 +28,10 @@ from fastapi import Depends, Header, HTTPException, Request
 
 
 def get_principal(request: Request, authorization: Optional[str] = Header(default=None)) -> Principal:
+    # 中间件已解析并绑定过租户，直接用（依赖里再 set_tenant 传不到端点所在的线程上下文）
+    cached = getattr(request.state, "principal", None)
+    if cached is not None:
+        return cached
     settings = get_settings()
     if settings.bizatlas_auth_disabled or not settings.bizatlas_auth_secret:
         principal = anonymous_admin()

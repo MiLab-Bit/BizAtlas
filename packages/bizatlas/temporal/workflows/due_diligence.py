@@ -59,6 +59,7 @@ class DueDiligenceWorkflow:
         self.stage: str = "checklist"
         self.payload: dict[str, Any] = {}
         self.template: dict[str, Any] = {}
+        self.org_id: str = ""
 
     @workflow.run
     async def run(self, inp: DueDiligenceInput) -> dict[str, Any]:
@@ -69,6 +70,7 @@ class DueDiligenceWorkflow:
         created = await workflow.execute_activity(
             start_dd_activity, inp.__dict__, start_to_close_timeout=timedelta(seconds=60)
         )
+        self.org_id = inp.org_id or ""
         self.wid = created["workflow_id"]
         self.company_id = created["company_id"]
         self.stage = created["stage"]
@@ -136,7 +138,7 @@ class DueDiligenceWorkflow:
             analyze_key = self.payload.get("fixture_id") or self.company_id
             report = await workflow.execute_activity(
                 generate_report_activity,
-                {"analyze_key": analyze_key, "confirm_export": False},
+                {"analyze_key": analyze_key, "confirm_export": False, "org_id": self.org_id},
                 start_to_close_timeout=_ACT_TIMEOUT,
                 retry_policy=_ACT_RETRY,
             )
@@ -168,7 +170,7 @@ class DueDiligenceWorkflow:
             analyze_key = self.payload.get("fixture_id") or self.company_id
             exported = await workflow.execute_activity(
                 generate_report_activity,
-                {"analyze_key": analyze_key, "confirm_export": True},
+                {"analyze_key": analyze_key, "confirm_export": True, "org_id": self.org_id},
                 start_to_close_timeout=_ACT_TIMEOUT,
                 retry_policy=_ACT_RETRY,
             )
@@ -242,6 +244,7 @@ class DueDiligenceWorkflow:
             {
                 "company_id": self.company_id,
                 "manual_flags": self.payload.get("manual_flags") or {},
+                "org_id": self.org_id,
             },
             start_to_close_timeout=timedelta(seconds=60),
         )
@@ -257,6 +260,7 @@ class DueDiligenceWorkflow:
                 "company_id": self.company_id,
                 "stage": self.stage,
                 "payload": self.payload,
+                "org_id": self.org_id,
             },
             start_to_close_timeout=timedelta(seconds=30),
         )

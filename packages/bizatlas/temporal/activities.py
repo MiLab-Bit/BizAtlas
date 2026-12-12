@@ -18,6 +18,13 @@ from typing import Any
 
 from temporalio import activity
 
+from bizatlas.tenancy.context import LEGACY_ORG_ID, tenant_scope
+
+
+def _payload_org(args: dict[str, Any]) -> str:
+    """Activity 没有请求上下文：租户由调用方随参数带入，缺失时落历史组织。"""
+    return str(args.get("org_id") or LEGACY_ORG_ID)
+
 
 def _heartbeat(*detail: str) -> None:
     """Activity 心跳。离线直调（无 Activity 运行时上下文）时忽略，便于单测。"""
@@ -38,8 +45,10 @@ def run_analyze_activity(inp: dict[str, Any]) -> dict[str, Any]:
     from bizatlas.orchestrator.analyze import run_analyze
 
     _heartbeat("scoring:start")
-    req = AnalyzeRequest(**inp)
-    result = run_analyze(req)
+    payload = {k: v for k, v in inp.items() if k != "org_id"}
+    req = AnalyzeRequest(**payload)
+    with tenant_scope(_payload_org(inp)):
+        result = run_analyze(req)
     _heartbeat("scoring:done")
     return result
 
@@ -112,12 +121,13 @@ def start_dd_activity(inp: dict[str, Any]) -> dict[str, Any]:
     """启动贷前尽调：建/取企业、灌 fixture 指标，返回原始 payload（不快照）。"""
     from bizatlas.workflow.due_diligence import create_due_diligence
 
-    return create_due_diligence(
-        company_id=inp.get("company_id"),
-        fixture_id=inp.get("fixture_id"),
-        name=inp.get("name"),
-        industry=inp.get("industry") or "",
-    )
+    with tenant_scope(_payload_org(inp)):
+        return create_due_diligence(
+            company_id=inp.get("company_id"),
+            fixture_id=inp.get("fixture_id"),
+            name=inp.get("name"),
+            industry=inp.get("industry") or "",
+        )
 
 
 @activity.defn(name="dd_compute_checklist")
@@ -128,15 +138,17 @@ def compute_checklist_activity(args: dict[str, Any]) -> list[dict[str, Any]]:
     template = load_template()
     company_id: str = args["company_id"]
     manual_flags: dict[str, bool] = args.get("manual_flags") or {}
-    return _checklist_status(company_id, manual_flags, template)
+    with tenant_scope(_payload_org(args)):
+        return _checklist_status(company_id, manual_flags, template)
 
 
 @activity.defn(name="dd_export_onepager")
-def export_onepager_activity(analyze_key: str) -> dict[str, Any]:
+def export_onepager_activity(analyze_key: str, org_id: str = "") -> dict[str, Any]:
     """submit 阶段：导出 one-pager 报告（Markdown/Word/PDF + 防篡改签名）。"""
     from bizatlas.orchestrator.analyze import generate_onepager_report
 
-    return generate_onepager_report(analyze_key, confirm_export=True)
+    with tenant_scope(org_id or LEGACY_ORG_ID):
+        return generate_onepager_report(analyze_key, confirm_export=True)
 
 
 @activity.defn(name="dd_generate_report")
@@ -148,7 +160,10 @@ def generate_report_activity(args: dict[str, Any]) -> dict[str, Any]:
     """
     from bizatlas.orchestrator.analyze import generate_onepager_report
 
-    return generate_onepager_report(args["analyze_key"], confirm_export=bool(args.get("confirm_export")))
+    with tenant_scope(_payload_org(args)):
+        return generate_onepager_report(
+            args["analyze_key"], confirm_export=bool(args.get("confirm_export"))
+        )
 
 
 @activity.defn(name="dd_mirror")
@@ -160,13 +175,14 @@ def mirror_dd_activity(args: dict[str, Any]) -> None:
     """
     from bizatlas.data import repo
 
-    repo.save_workflow(
-        args["template_id"],
-        args["company_id"],
-        args["stage"],
-        args["payload"],
-        workflow_id=args["workflow_id"],
-    )
+    with tenant_scope(_payload_org(args)):
+        repo.save_workflow(
+            args["template_id"],
+            args["company_id"],
+            args["stage"],
+            args["payload"],
+            workflow_id=args["workflow_id"],
+        )
 
 
 @activity.defn(name="dd_load_template")

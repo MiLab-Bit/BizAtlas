@@ -18,6 +18,7 @@ import time
 from typing import Any, AsyncIterator
 
 from bizatlas.config import get_settings
+from bizatlas.tenancy.context import try_current_org_id
 
 
 async def _client() -> Any:
@@ -46,6 +47,7 @@ async def start_pipeline(req_dict: dict[str, Any]) -> dict[str, Any]:
         intent=req_dict.get("intent", "analyze_risk"),
         template_id=req_dict.get("template_id"),
         options=req_dict.get("options") or {},
+        org_id=req_dict.get("org_id") or (try_current_org_id() or ""),
     )
     wid = inp.workflow_id or f"ra-{inp.company_id}-{int(time.time() * 1000)}"
     handle = await client.start_workflow(
@@ -71,6 +73,7 @@ async def start_pipeline_and_wait(req_dict: dict[str, Any]) -> dict[str, Any]:
         intent=req_dict.get("intent", "analyze_risk"),
         template_id=req_dict.get("template_id"),
         options=req_dict.get("options") or {},
+        org_id=req_dict.get("org_id") or (try_current_org_id() or ""),
     )
     wid = inp.workflow_id or f"ra-{inp.company_id}-{int(time.time() * 1000)}"
     handle = await client.start_workflow(
@@ -142,6 +145,8 @@ async def start_due_diligence_wf(req_dict: dict[str, Any]) -> dict[str, Any]:
     settings = get_settings()
     client = await _client()
     inp = DueDiligenceInput(**req_dict)
+    if not inp.org_id:
+        inp.org_id = try_current_org_id() or ""
     wid = f"dd-{inp.fixture_id or inp.company_id or 'x'}-{int(time.time() * 1000)}"
     handle = await client.start_workflow(
         DueDiligenceWorkflow.run, inp, id=wid, task_queue=settings.temporal_task_queue

@@ -28,6 +28,7 @@ from bizatlas.identity.email import (
 )
 from bizatlas.identity.models import User
 from bizatlas.identity.passwords import hash_password, verify_password
+from bizatlas.tenancy.store import ensure_personal_org
 from bizatlas.tools.permissions import ROLE_SCOPES
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -134,6 +135,11 @@ def register(
         _set_email_verified(user.id, True)
         user.email_verified = True
     _audit(uid, "register", f"email={email}", ip)
+    # 一人一组织：注册即建个人 org，单人流程开箱可用（多租户隔离的归属载体）
+    try:
+        ensure_personal_org(user.public_id, nickname or email.split("@")[0])
+    except Exception:  # noqa: BLE001 - 组织创建失败不应阻断注册，登录时会补建
+        pass
     return user
 
 

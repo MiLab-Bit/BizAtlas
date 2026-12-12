@@ -21,6 +21,8 @@ class RiskAnalysisInput:
     options: dict[str, Any] = field(default_factory=dict)
     # 可选：指定 workflow id 以实现幂等启动（重复提交同 id 不会新建）
     workflow_id: str | None = None
+    # 租户归属：Activity 没有请求上下文，必须随入参带过去
+    org_id: str = ""
 
 
 @dataclass
@@ -31,6 +33,7 @@ class DueDiligenceInput:
     fixture_id: str | None = None
     name: str | None = None
     industry: str = ""
+    org_id: str = ""
 
 
 @dataclass
