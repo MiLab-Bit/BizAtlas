@@ -84,7 +84,13 @@ class DueDiligenceWorkflow:
     # Update：advance / review（可返回值，API 网关用 execute_update 同步拿快照）
     # ==================================================================
     @workflow.update
-    async def advance(self, action: str, confirm: bool = False, manual_flags: dict[str, bool] | None = None) -> dict[str, Any]:
+    async def advance(
+        self,
+        action: str,
+        confirm: bool = False,
+        manual_flags: dict[str, bool] | None = None,
+        actor: str = "unknown",
+    ) -> dict[str, Any]:
         # 客户端可能在 run() 初始化完成前就发来 Update：先等状态就绪，
         # 否则 company_id 仍为 None，checklist 会误判为"未齐套"。
         await workflow.wait_condition(lambda: self.wid is not None)
@@ -122,7 +128,7 @@ class DueDiligenceWorkflow:
             }
             self.stage = "analyzed"
             self.payload.setdefault("history", []).append(
-                {"action": "analyze", "grade": analyzed["summary"]["grade"]}
+                {"action": "analyze", "grade": analyzed["summary"]["grade"], "actor": actor}
             )
         elif action == "report":
             if self.stage not in ("analyzed", "reported", "awaiting_human") and not self.payload.get("analyze"):
@@ -146,7 +152,7 @@ class DueDiligenceWorkflow:
                 self.payload["requires_review"] = True
                 self.payload.setdefault("review_passed", False)
             self.payload.setdefault("history", []).append(
-                {"action": "report", "report_id": report.get("report_id")}
+                {"action": "report", "report_id": report.get("report_id"), "actor": actor}
             )
         elif action == "submit":
             if not confirm:
@@ -170,7 +176,7 @@ class DueDiligenceWorkflow:
             self.payload["report"]["status"] = "exported"
             self.stage = "submitted"
             self.payload.setdefault("history", []).append(
-                {"action": "submit", "confirm": True, "grade": grade}
+                {"action": "submit", "confirm": True, "grade": grade, "confirmed_by": actor}
             )
         else:
             raise ValueError(f"unknown action: {action}")

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from bizatlas.auth.rbac import Action, Principal
 from bizatlas.compliance.statement import load_compliance_statement
 from bizatlas.contracts.models import AnalyzeRequest, Envelope
 from bizatlas.credit.decision import build_credit_decision
 from bizatlas.observability import observe
 from bizatlas.orchestrator.analyze import run_analyze
 from bizatlas.validation.report import load_backtest_report
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from apps.api.app.main import (
@@ -30,11 +31,15 @@ class CreditDecisionRequest(BaseModel):
     )
 
 
+from apps.api.auth_deps import guard
+
 router = APIRouter()
 
 @router.post("/v1/credit/decision")
 @observe("api.credit_decision")
-def credit_decision(req: CreditDecisionRequest) -> Envelope[dict]:
+def credit_decision(
+    req: CreditDecisionRequest, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
     """贷前授信准入决策。
 
     把通用风险研判收敛为贷前审批场景下的一个具体决策动作：

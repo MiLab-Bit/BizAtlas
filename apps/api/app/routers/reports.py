@@ -13,14 +13,14 @@ from fastapi.responses import PlainTextResponse
 from apps.api.app.main import (
     ReportRequest,
 )
-from apps.api.auth_deps import get_principal
+from apps.api.auth_deps import guard
 
 router = APIRouter()
 
 @router.post("/v1/reports")
 def create_report(
     req: ReportRequest,
-    principal: Principal = Depends(get_principal),
+    principal: Principal = Depends(guard(Action.ANALYZE)),
 ) -> Envelope[dict]:
     # 阶段 3：落盘导出属于敏感操作，需要 export_reports 权限
     if req.confirm and not principal.can(Action.EXPORT_REPORTS):
@@ -48,18 +48,23 @@ def create_report(
     )
 
 @router.get("/v1/industry/benchmarks")
-def industry_benchmarks(industry: str | None = None) -> Envelope[dict]:
+def industry_benchmarks(
+    industry: str | None = None,
+    principal: Principal = Depends(guard(Action.ANALYZE)),
+) -> Envelope[dict]:
 
     if industry:
         return Envelope(ok=True, data=compare_to_industry(industry, []))
     return Envelope(ok=True, data=load_benchmarks())
 
 @router.get("/v1/reports-list")
-def reports_list() -> Envelope[list[dict]]:
+def reports_list(principal: Principal = Depends(guard(Action.ANALYZE))) -> Envelope[list[dict]]:
     return Envelope(ok=True, data=repo.list_reports())
 
 @router.get("/v1/reports/{report_id}")
-def get_report(report_id: str) -> Envelope[dict]:
+def get_report(
+    report_id: str, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
 
     row = repo.get_report(report_id)
     if not row:
@@ -80,7 +85,9 @@ def get_report(report_id: str) -> Envelope[dict]:
     )
 
 @router.get("/v1/reports/{report_id}/markdown")
-def get_report_markdown(report_id: str) -> PlainTextResponse:
+def get_report_markdown(
+    report_id: str, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> PlainTextResponse:
     from bizatlas.report.titles import make_analysis_title
 
     row = repo.get_report(report_id)

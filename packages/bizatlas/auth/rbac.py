@@ -30,6 +30,7 @@ class Action(str, Enum):
     REVIEW_APPROVE = "review:approve"   # 通过人工复核
     REVIEW_REJECT = "review:reject"     # 驳回/退回人工复核
     MANAGE_RULES = "rules:manage"       # 规则编译/激活
+    DATA_WRITE = "data:write"           # 写入企业/指标/上传资料/工作流
     MANAGE_COMPANIES = "companies:manage"  # 企业管理类
     EXPORT_REPORTS = "reports:export"   # 落盘导出报告
     TOOL_CALL = "tool:call"             # 调用外部数据源工具
@@ -42,6 +43,7 @@ ACTION_SCOPE: dict[Action, Scope] = {
     Action.REVIEW_APPROVE: Scope.REVIEW_APPROVE,
     Action.REVIEW_REJECT: Scope.REVIEW_REJECT,
     Action.MANAGE_RULES: Scope.MANAGE_RULES,
+    Action.DATA_WRITE: Scope.DATA_WRITE,
     Action.MANAGE_COMPANIES: Scope.MANAGE_COMPANIES,
     Action.EXPORT_REPORTS: Scope.EXPORT_REPORTS,
     Action.TOOL_CALL: Scope.TOOL_CALL,

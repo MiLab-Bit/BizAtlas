@@ -1,29 +1,36 @@
 from __future__ import annotations
 
+from bizatlas.auth.rbac import Action, Principal
 from bizatlas.contracts.models import Envelope
 from bizatlas.data import repo
 from bizatlas.ingest.upload import ingest_metrics_file
 from bizatlas.kg.graph import build_guarantee_graph
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
 from apps.api.app.main import (
     CreateCompanyRequest,
     _validate_upload,
 )
+from apps.api.auth_deps import guard
 
 router = APIRouter()
 
 @router.get("/v1/companies")
-def companies() -> Envelope[list[dict]]:
+def companies(principal: Principal = Depends(guard(Action.ANALYZE))) -> Envelope[list[dict]]:
     return Envelope(ok=True, data=repo.list_companies())
 
 @router.post("/v1/companies")
-def create_company(req: CreateCompanyRequest) -> Envelope[dict]:
+def create_company(
+    req: CreateCompanyRequest,
+    principal: Principal = Depends(guard(Action.MANAGE_COMPANIES)),
+) -> Envelope[dict]:
     created = repo.create_company(req.name, req.industry)
     return Envelope(ok=True, data=created)
 
 @router.get("/v1/companies/{company_id}")
-def get_company(company_id: str) -> Envelope[dict]:
+def get_company(
+    company_id: str, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
     company = repo.get_company(company_id)
     if not company:
         raise HTTPException(status_code=404, detail="company not found")
@@ -38,6 +45,7 @@ async def upload_document(
     company_id: str,
     file: UploadFile = File(...),
     request: Request = None,
+    principal: Principal = Depends(guard(Action.DATA_WRITE)),
 ) -> Envelope[dict]:
     if not repo.get_company(company_id):
         raise HTTPException(status_code=404, detail="company not found")
@@ -49,10 +57,13 @@ async def upload_document(
     return Envelope(ok=True, data=result, meta={"degraded": False})
 
 @router.get("/v1/companies/{company_id}/graph")
-def company_graph(company_id: str, fixture_id: str | None = None) -> Envelope[dict]:
+def company_graph(
+    company_id: str,
+    fixture_id: str | None = None,
+    principal: Principal = Depends(guard(Action.ANALYZE)),
+) -> Envelope[dict]:
     fid = fixture_id
     if company_id in {"healthy", "risky", "defaulted"}:
         fid = company_id
     data = build_guarantee_graph(company_id, fixture_id=fid)
     return Envelope(ok=True, data=data)
-

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bizatlas.auth.rbac import Principal
+from bizatlas.auth.rbac import Action, Principal
 from bizatlas.contracts.models import Envelope
 from bizatlas.identity import model_providers as mp_store
 from bizatlas.llm.agent import handle_agent_message
@@ -17,12 +17,12 @@ from apps.api.app.main import (
     ChatRequest,
     _sse,
 )
-from apps.api.auth_deps import get_principal
+from apps.api.auth_deps import guard
 
 router = APIRouter()
 
 @router.post("/v1/chat")
-def chat(req: ChatRequest, principal: Principal = Depends(get_principal)) -> Envelope[dict]:
+def chat(req: ChatRequest, principal: Principal = Depends(guard(Action.ANALYZE))) -> Envelope[dict]:
 
     # 注入用户自带 provider（若有 active 配置），否则回退平台设置。
     provider = (
@@ -50,7 +50,9 @@ def chat(req: ChatRequest, principal: Principal = Depends(get_principal)) -> Env
     return Envelope(ok=True, data=result)
 
 @router.post("/v1/chat/stream")
-def chat_stream(req: ChatRequest, principal: Principal = Depends(get_principal)) -> StreamingResponse:
+def chat_stream(
+    req: ChatRequest, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> StreamingResponse:
     """流式版 /v1/chat（SSE）。
 
     - ask_doc/unknown 意图：逐 token 流式输出 RAG 回答（后端 /v1/chat 保持非流式不变）。
@@ -109,7 +111,9 @@ def chat_stream(req: ChatRequest, principal: Principal = Depends(get_principal))
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 @router.post("/v1/background/start")
-def background_start(req: BackgroundStartRequest) -> Envelope[dict]:
+def background_start(
+    req: BackgroundStartRequest, principal: Principal = Depends(guard(Action.DATA_WRITE))
+) -> Envelope[dict]:
 
     try:
         data = start_background_session(req.company_name, industry=req.industry)
@@ -120,7 +124,9 @@ def background_start(req: BackgroundStartRequest) -> Envelope[dict]:
     return Envelope(ok=True, data=data)
 
 @router.post("/v1/background/chat")
-def background_chat(req: BackgroundChatRequest, principal: Principal = Depends(get_principal)) -> Envelope[dict]:
+def background_chat(
+    req: BackgroundChatRequest, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
 
     # 注入用户自带 provider（若有 active 配置），否则回退平台设置。
     provider = (

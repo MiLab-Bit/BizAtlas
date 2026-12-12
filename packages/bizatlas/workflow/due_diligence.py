@@ -296,6 +296,7 @@ def advance_due_diligence(
     action: str,
     confirm: bool = False,
     manual_flags: dict[str, bool] | None = None,
+    actor: str = "unknown",
 ) -> dict[str, Any]:
     """
     actions:
@@ -304,6 +305,9 @@ def advance_due_diligence(
       - analyze: run risk analyze
       - report: generate onepager draft
       - submit: human confirm submit (gate on ORANGE+)
+
+    ``actor``：执行本次动作的主体（用户 id / "system"）。写入 history，
+    让「谁确认了这一步」在审计链上可查——单人流程默认放行，但必须留名。
     """
     row = repo.get_workflow(workflow_id)
     if not row:
@@ -339,7 +343,9 @@ def advance_due_diligence(
             "risk": analyzed.get("risk"),
         }
         stage = "analyzed"
-        payload["history"].append({"action": "analyze", "grade": analyzed["summary"]["grade"]})
+        payload["history"].append(
+            {"action": "analyze", "grade": analyzed["summary"]["grade"], "actor": actor}
+        )
 
     elif action == "report":
         if stage not in {"analyzed", "reported", "awaiting_human"} and not payload.get("analyze"):
@@ -357,7 +363,9 @@ def advance_due_diligence(
         if grade in REVIEW_REQUIRED_GRADES:
             payload["requires_review"] = True
             payload.setdefault("review_passed", False)
-        payload["history"].append({"action": "report", "report_id": report.get("report_id")})
+        payload["history"].append(
+            {"action": "report", "report_id": report.get("report_id"), "actor": actor}
+        )
 
     elif action == "submit":
         if not confirm:
@@ -378,7 +386,9 @@ def advance_due_diligence(
         payload["report"]["export_path"] = exported.get("export_path")
         payload["report"]["status"] = "exported"
         stage = "submitted"
-        payload["history"].append({"action": "submit", "confirm": True, "grade": grade})
+        payload["history"].append(
+            {"action": "submit", "confirm": True, "grade": grade, "confirmed_by": actor}
+        )
 
     else:
         raise ValueError(f"unknown action: {action}")

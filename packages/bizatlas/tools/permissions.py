@@ -45,6 +45,8 @@ ROLE_SCOPES: dict[Role, set[Scope]] = {
         Scope.DATA_WRITE,
         Scope.TOOL_CALL,
         Scope.EXPORT_REPORTS,
+        # 分析师需要自建企业主体后才能上传/研判（单租户下「建企业」是日常动作）。
+        Scope.MANAGE_COMPANIES,
     },
     Role.REVIEWER: {Scope.DATA_READ, Scope.REVIEW_APPROVE, Scope.REVIEW_REJECT},
     Role.ADMIN: set(Scope),  # 全部

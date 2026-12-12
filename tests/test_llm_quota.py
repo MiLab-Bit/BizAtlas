@@ -10,9 +10,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-
 import bizatlas.llm.client as client  # noqa: E402
+import pytest
 from bizatlas.llm.client import (  # noqa: E402
     LLMUnavailable,
     chat_completion,
