@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -19,6 +20,8 @@ from bizatlas.risk.conflicts import detect_conflicts
 from bizatlas.risk.score import enrich_risk, score_risk
 from bizatlas.risk.stress import run_stress
 from bizatlas.rules.engine import RuleEngine
+
+logger = logging.getLogger("bizatlas.analyze")
 
 
 def _resolve_inputs(
@@ -115,8 +118,9 @@ def _apply_llm_polish(
                 elif key.startswith("dim:") and isinstance(result, tuple):
                     dim_id, text = result
                     narratives[dim_id] = text or ""
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        # LLM 润色失败只影响措辞，不影响数字与结论，但必须留痕便于排查
+        logger.warning("LLM 润色失败，保留未润色文案：%s: %s", type(exc).__name__, exc)
 
     for dim in attribution:
         dim_id = dim.get("id")
@@ -154,11 +158,13 @@ def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     headline = risk.headline
     headline_meta = {"polished": False, "llm_used": False, "gate_ok": True, "skipped": skip_polish}
 
+    risk_persisted = False
     try:
         if repo.get_company(company_id):
             repo.save_risk_score(company_id, risk_dump)
-    except Exception:  # noqa: BLE001 — fixture / 空库场景不阻断研判
-        pass
+            risk_persisted = True
+    except Exception as exc:  # noqa: BLE001 — fixture / 空库场景不阻断研判
+        logger.warning("风险分落库失败（研判结果不阻断，但不进历史）：%s: %s", type(exc).__name__, exc)
 
     graph = build_guarantee_graph(company_id, fixture_id=fixture_id) if include_kg else None
     attribution = build_attribution(risk.dimensions, hits, metrics)
@@ -202,6 +208,7 @@ def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
         "metrics": metrics_dump,
         "metrics_count": len(metrics),
         "rules_hit": len(hits),
+        "risk_persisted": risk_persisted,
         "rules": engine.diagnostics(),
         "report_id": None,
         "onepager": onepager,
@@ -263,8 +270,8 @@ def generate_onepager_report(
             metrics=result.get("metrics") or [],
             risk=result.get("risk") or {},
         )
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("尽调摘要润色失败：%s: %s", type(exc).__name__, exc)
     # 多 Agent 流水线产出（writer-only 叙事 + 失败感知披露）注入报告
     if use_pipeline:
         payload["narrative"] = result.get("narrative") or {}
@@ -357,8 +364,8 @@ def generate_credit_report(
             metrics=metrics,
             risk=risk,
         )
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("报告分节润色失败：%s: %s", type(exc).__name__, exc)
     # 多 Agent 流水线产出注入报告
     if use_pipeline:
         payload["narrative"] = result.get("narrative") or {}
