@@ -844,7 +844,10 @@ class PipelineStore:
             }
             # 同一目标键可能被多次运行先后写入（按指标名 upsert，后写覆盖是设计行为）。
             # 只有「本运行是最后一次写它」时才谈得上值对不对，否则算被后续运行取代。
-            # 台账表按运行累积行，这里只取与本运行目标键相关的写入者，避免随历史线性变慢。
+            # 同一目标键可能被多次运行先后写入（按指标名 upsert，后写覆盖是设计行为）。
+            # 只有「本运行是最后一次写它」时才谈得上值对不对，否则算被后续运行取代。
+            # 只取与本运行目标键相关的写入者，按 created_at 顺序覆盖取得最后一笔——
+            # 这依赖 idx_pipeline_targets_key 按 (表,键,时间) 建索引，否则会退化成逐键全表扫。
             latest_writer: dict[tuple[str, str], str] = {}
             for row in conn.execute(
                 """SELECT t.target_table,t.target_key,t.run_id

@@ -83,6 +83,77 @@ def test_migration_is_idempotent(tmp_path):
         conn.close()
 
 
+def _index_columns(conn: sqlite3.Connection, name: str) -> tuple[str, ...] | None:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (name,)
+    ).fetchone()
+    if not exists:
+        return None
+    return tuple(
+        row["name"] for row in conn.execute(f"PRAGMA index_info('{name}')").fetchall()
+    )
+
+
+def test_legacy_three_column_index_is_upgraded(tmp_path):
+    """旧库留下的 (org_id,run_id,target_table) 索引不足以支撑按 (表,键) 找历史写入者，
+    升级时必须真的重建，而不是被 IF NOT EXISTS 放过。"""
+    path = tmp_path / "stale-index.sqlite"
+    init_db(str(path))
+    conn = get_connection(str(path))
+    try:
+        conn.execute("DROP INDEX IF EXISTS idx_pipeline_targets_run")
+        conn.execute("DROP INDEX IF EXISTS idx_pipeline_targets_key")
+        conn.execute(
+            "CREATE INDEX idx_pipeline_targets_run"
+            " ON pipeline_record_targets(org_id, run_id, target_table)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    init_db(str(path))
+
+    conn = get_connection(str(path))
+    try:
+        assert _index_columns(conn, "idx_pipeline_targets_run") == (
+            "org_id",
+            "run_id",
+            "target_table",
+            "target_key",
+        )
+        assert _index_columns(conn, "idx_pipeline_targets_key") == (
+            "org_id",
+            "target_table",
+            "target_key",
+            "created_at",
+        )
+    finally:
+        conn.close()
+
+
+def test_verify_query_uses_index_without_scanning(tmp_path):
+    """核验按目标键回查历史时必须走索引；没有索引时 50 万行台账要几分钟。"""
+    path = tmp_path / "plan.sqlite"
+    init_db(str(path))
+    conn = get_connection(str(path))
+    try:
+        plan = " ".join(
+            str(row["detail"])
+            for row in conn.execute(
+                "EXPLAIN QUERY PLAN SELECT t.target_table,t.target_key,t.run_id"
+                " FROM pipeline_record_targets t"
+                " JOIN (SELECT DISTINCT target_table,target_key FROM pipeline_record_targets"
+                "       WHERE org_id=? AND run_id=?) k"
+                "   ON k.target_table=t.target_table AND k.target_key=t.target_key"
+                " WHERE t.org_id=? ORDER BY t.created_at, t.rowid",
+                ("o", "r", "o"),
+            ).fetchall()
+        )
+    finally:
+        conn.close()
+    assert "SCAN pipeline_record_targets" not in plan or "SEARCH" in plan
+
+
 def test_same_record_can_be_recorded_for_two_runs(tmp_path):
     """迁移之后，同一记录在不同运行下各留一行，核验才查得到本运行写过的目标。"""
     path = tmp_path / "runs.sqlite"

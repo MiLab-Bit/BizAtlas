@@ -152,7 +152,11 @@ CREATE TABLE IF NOT EXISTS pipeline_record_targets (
   FOREIGN KEY(record_id) REFERENCES pipeline_records(id)
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_targets_run
-  ON pipeline_record_targets(org_id, run_id, target_table);
+  ON pipeline_record_targets(org_id, run_id, target_table, target_key);
+-- 核验要问「这个目标最后一次是谁写的」：按 (表, 键) 找历史必须走索引，
+-- 否则每个目标键退化成一次全表扫（50 万行台账 291s）。
+CREATE INDEX IF NOT EXISTS idx_pipeline_targets_key
+  ON pipeline_record_targets(org_id, target_table, target_key, created_at);
 
 CREATE TABLE IF NOT EXISTS pipeline_checkpoints (
   org_id TEXT NOT NULL,

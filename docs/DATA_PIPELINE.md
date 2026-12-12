@@ -285,6 +285,14 @@ XML 按 JSON 同构读入：子元素成为字段，同名子元素成为数组�
 两种常见形态都能直接读，分节文档按 `record_type` 选节。文本原样保留，类型转换与合法性校验
 仍由标准化环节负责，和 CSV 一样。
 
+记录型文档走流式读取：逐条解析、逐条交付，读完即从树上摘掉，内存不随文件变大
+（35 MB / 20 万条快照：首屏 12 ms、常驻增量约 1 MB；整份读入时代价是 2.7 s、峰值 +240 MB）。
+翻页游标是「过滤后第几条」，同一次运行内复用打开的流，顺序翻页几乎零成本；恢复任务时
+会重扫到该位置。同一页被重试时原样重放，不推进流。
+
+结构不是单一记录列表的文档（多节混排且 `record_type` 对不上）退回整份解析，
+这类文件超过 `XMLFileConnector.FULL_PARSE_LIMIT`（64 MB）会直接报错，提示转成 JSONL/CSV 分文件。
+
 ### 真实 HTTP JSON
 
 ```yaml
@@ -339,7 +347,9 @@ sources:
 - `pipeline_checkpoints`：增量位置；
 - `pipeline_record_targets`：每次运行写过的业务行各记一行（主键含 `run_id`）。同一行
   被多次运行覆盖时，核验按 `created_at` 取最后一次写入者，只有本运行是最后写入者才比对值。
-  台账随运行累积，核验只查本运行涉及的目标键，不做全表扫描。
+  台账随运行累积，核验只查本运行涉及的目标键，不做全表扫描——这依赖
+  `(org_id, target_table, target_key, created_at)` 索引，缺了会退化成「每个目标键全表扫一次」
+  （50 万行台账 291 秒，补上后 0.01 秒）。调整保留策略前先看 `docs/PIPELINE_SCALE.md`。
 - `pipeline_metric_history`：指标版本留痕。`financial_metrics` 按「企业 + 指标名」覆盖写，
   覆盖后旧值就没了；这里按运行留一版（值、报告期、`run_id`、`record_id`），只在值或报告期
   真的变化时追加，重复同步不会灌水。`PipelineStore.metric_history(org_id, company_id, name)`

@@ -282,6 +282,40 @@ def _targets_primary_key_needs_run_id(conn: sqlite3.Connection) -> bool:
     return False
 
 
+_TARGETS_INDEXES = {
+    # 索引名 → 期望列。`CREATE INDEX IF NOT EXISTS` 不会升级已有索引的列，
+    # 旧库会一直留着老定义，所以按真实列比对，不符就重建。
+    "idx_pipeline_targets_run": ("org_id", "run_id", "target_table", "target_key"),
+    "idx_pipeline_targets_key": ("org_id", "target_table", "target_key", "created_at"),
+}
+
+
+def _targets_index_columns(conn: sqlite3.Connection, name: str) -> tuple[str, ...] | None:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (name,)
+    ).fetchone()
+    if not exists:
+        return None
+    return tuple(
+        row["name"] for row in conn.execute(f"PRAGMA index_info('{name}')").fetchall()
+    )
+
+
+def _ensure_targets_indexes(conn: sqlite3.Connection) -> None:
+    """台账索引升级到「能支撑按 (表, 键) 找最后写入者」的形态。
+
+    缺 (org_id, target_table, target_key) 前缀时，核验的 join 会为每个目标键
+    做一次全表扫（50 万行台账 291 秒），补上后同查询 0.01 秒。
+    """
+    for name, columns in _TARGETS_INDEXES.items():
+        if _targets_index_columns(conn, name) == columns:
+            continue
+        conn.execute(f"DROP INDEX IF EXISTS {name}")
+        conn.execute(
+            f"CREATE INDEX {name} ON pipeline_record_targets({', '.join(columns)})"
+        )
+
+
 def init_db(db_path: str | None = None) -> Path:
     settings = get_settings()
     path = Path(db_path or settings.bizatlas_db_path)
@@ -347,10 +381,11 @@ def init_db(db_path: str | None = None) -> Path:
                 FROM pipeline_record_targets_legacy;
                 DROP TABLE pipeline_record_targets_legacy;
                 CREATE INDEX IF NOT EXISTS idx_pipeline_targets_run
-                  ON pipeline_record_targets(org_id, run_id, target_table);
+                  ON pipeline_record_targets(org_id, run_id, target_table, target_key);
                 """
             )
             conn.execute("PRAGMA foreign_keys=ON")
+        _ensure_targets_indexes(conn)
         # —— 多租户：业务表补 org_id（存量行落 org-legacy，后续按需转组织）——
         for table in TENANT_TABLES:
             try:
