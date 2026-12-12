@@ -31,13 +31,22 @@ providers:
     authorization: "需 TuShare Pro token（行情/基本面，聚合公开数据）"
     contains_personal_info: false
 
-  - id: akshare_news
+  - id: news_akshare
     name: AkShare 新闻
     enabled: true
     status: ready
     needs_key: false
     env: []
     authorization: "聚合公开财经新闻，无需密钥"
+    contains_personal_info: false
+
+  - id: eastmoney
+    name: 东方财富 F10（公开财报指标）
+    enabled: true
+    status: ready
+    needs_key: false
+    env: [BIZATLAS_LIVE_DATA_ENABLED]
+    authorization: "聚合公开财报数据（沪深京 A 股），无需密钥；需服务器可出网"
     contains_personal_info: false
 
   - id: cninfo

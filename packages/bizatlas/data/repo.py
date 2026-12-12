@@ -22,20 +22,44 @@ def _org(org_id: str | None) -> str:
 
 
 def create_company(
-    name: str, industry: str = "", org_id: str | None = None
+    name: str, industry: str = "", org_id: str | None = None, stock_code: str = ""
 ) -> dict[str, Any]:
     org = _org(org_id)
     company_id = f"co-{uuid.uuid4().hex[:10]}"
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO companies (id, name, industry, org_id, created_at) VALUES (?, ?, ?, ?, ?)",
-            (company_id, name, industry, org, _now()),
+            "INSERT INTO companies (id, name, industry, stock_code, org_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (company_id, name, industry, stock_code.strip() or None, org, _now()),
         )
         conn.commit()
     finally:
         conn.close()
-    return {"id": company_id, "name": name, "industry": industry, "org_id": org}
+    return {
+        "id": company_id,
+        "name": name,
+        "industry": industry,
+        "stock_code": stock_code.strip() or None,
+        "org_id": org,
+    }
+
+
+def set_company_stock_code(
+    company_id: str, stock_code: str, org_id: str | None = None
+) -> bool:
+    """绑定/更新股票代码（实时数据源取数用）。"""
+    org = _org(org_id)
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            "UPDATE companies SET stock_code = ? WHERE id = ? AND org_id = ?",
+            (stock_code.strip() or None, company_id, org),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def save_evidence(
@@ -95,7 +119,8 @@ def get_company(company_id: str, org_id: str | None = None) -> dict[str, Any] | 
     conn = get_connection()
     try:
         row = conn.execute(
-            "SELECT id, name, industry, created_at FROM companies WHERE id = ? AND org_id = ?",
+            "SELECT id, name, industry, stock_code, created_at "
+            "FROM companies WHERE id = ? AND org_id = ?",
             (company_id, org),
         ).fetchone()
         return dict(row) if row else None
@@ -108,7 +133,7 @@ def list_companies(limit: int = 50, org_id: str | None = None) -> list[dict[str,
     conn = get_connection()
     try:
         rows = conn.execute(
-            "SELECT id, name, industry, created_at FROM companies WHERE org_id = ? "
+            "SELECT id, name, industry, stock_code, created_at FROM companies WHERE org_id = ? "
             "ORDER BY created_at DESC LIMIT ?",
             (org, limit),
         ).fetchall()
@@ -411,7 +436,11 @@ def export_dir() -> Path:
 
 
 def ensure_company(
-    company_id: str, name: str, industry: str = "", org_id: str | None = None
+    company_id: str,
+    name: str,
+    industry: str = "",
+    org_id: str | None = None,
+    stock_code: str = "",
 ) -> dict[str, Any]:
     org = _org(org_id)
     existing = get_company(company_id, org_id=org)
@@ -420,13 +449,19 @@ def ensure_company(
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO companies (id, name, industry, org_id, created_at) VALUES (?, ?, ?, ?, ?)",
-            (company_id, name, industry, org, _now()),
+            "INSERT INTO companies (id, name, industry, stock_code, org_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (company_id, name, industry, stock_code.strip() or None, org, _now()),
         )
         conn.commit()
     finally:
         conn.close()
-    return {"id": company_id, "name": name, "industry": industry}
+    return {
+        "id": company_id,
+        "name": name,
+        "industry": industry,
+        "stock_code": stock_code.strip() or None,
+    }
 
 
 def save_workflow(
