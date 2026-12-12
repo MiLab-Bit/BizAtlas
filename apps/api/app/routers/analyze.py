@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import logging
 import queue
 import threading
 
@@ -27,6 +28,7 @@ from apps.api.app.temporal_gateway import (
 )
 from apps.api.auth_deps import guard
 
+logger = logging.getLogger("bizatlas.api.analyze")
 router = APIRouter()
 
 @router.post("/v1/analyze")
@@ -196,7 +198,9 @@ async def analyze_pipeline_stream(
                 for ev in stream_analysis_pipeline(req):
                     q.put(("data", ev))
             except Exception as exc:  # noqa: BLE001
-                q.put(("error", str(exc)))
+                # 异常原文只进日志：SSE 直接回显会把内部细节（路径/SQL/密钥片段）送到浏览器
+                logger.exception("研判流式任务失败")
+                q.put(("error", {"error": "ANALYSIS_FAILED", "message": "研判失败，请稍后重试", "type": type(exc).__name__}))
             finally:
                 q.put(("end", None))
 
