@@ -20,6 +20,7 @@ from bizatlas.agents.researcher import research
 from bizatlas.agents.writer import write_report
 from bizatlas.contracts.models import AnalyzeRequest
 from bizatlas.orchestrator.analyze import run_analyze
+from bizatlas.orchestrator.cancel import CancelToken, raise_if_cancelled
 
 
 def _split_target(company_id: str) -> tuple[str | None, str | None]:
@@ -31,16 +32,25 @@ def _split_target(company_id: str) -> tuple[str | None, str | None]:
     return company_id, None
 
 
-def run_analysis_pipeline(req: AnalyzeRequest) -> dict[str, Any]:
+def run_analysis_pipeline(
+    req: AnalyzeRequest, *, cancel: "CancelToken | None" = None
+) -> dict[str, Any]:
+    """同步跑完整条管线。
+
+    cancel 在阶段边界生效（同流式版本）：被取消即抛 `Cancelled`，不产出半成品。
+    """
+    raise_if_cancelled(cancel)
     # 1) 确定性评分内核（唯一事实源）
     core = run_analyze(req)
     risk = core.get("risk") or {}
     company = core.get("company") or {}
     metrics = core.get("metrics") or []
 
+    raise_if_cancelled(cancel)
     # 2) 分类
     classification = classify_company(company, metrics)
 
+    raise_if_cancelled(cancel)
     # 3) 规划（失败感知）
     planner = plan_research(
         risk,
@@ -48,6 +58,7 @@ def run_analysis_pipeline(req: AnalyzeRequest) -> dict[str, Any]:
         classification.output,
     )
 
+    raise_if_cancelled(cancel)
     # 4) 研究（本地 RAG 检索）
     cid, fid = _split_target(req.company_id)
     researcher = research(
@@ -56,6 +67,7 @@ def run_analysis_pipeline(req: AnalyzeRequest) -> dict[str, Any]:
         fixture_id=fid,
     )
 
+    raise_if_cancelled(cancel)
     # 5) 写作（writer-only）
     writer = write_report(
         risk,

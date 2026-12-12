@@ -22,6 +22,7 @@ from bizatlas.agents.researcher import research
 from bizatlas.agents.writer import write_report
 from bizatlas.contracts.models import AnalyzeRequest
 from bizatlas.orchestrator.analyze import run_analyze
+from bizatlas.orchestrator.cancel import CancelToken, raise_if_cancelled
 from bizatlas.orchestrator.trace import build_trace
 
 _AGENT_LABELS: dict[str, str] = {
@@ -41,8 +42,14 @@ def _split_target(company_id: str) -> tuple[str | None, str | None]:
     return company_id, None
 
 
-def stream_analysis_pipeline(req: AnalyzeRequest) -> Iterator[dict[str, Any]]:
-    """逐步执行管线并 yield 执行事件（供 SSE）。零外部副作用，离线可用。"""
+def stream_analysis_pipeline(
+    req: AnalyzeRequest, *, cancel: "CancelToken | None" = None
+) -> Iterator[dict[str, Any]]:
+    """逐步执行管线并 yield 执行事件（供 SSE）。零外部副作用，离线可用。
+
+    cancel 在**阶段边界**生效：客户端断开后最多再跑完当前 Agent 的一步
+    （单次 LLM 调用不可中断），然后抛 `Cancelled` 收场，不再进入后续 Agent。
+    """
     from bizatlas.llm.client import set_force_deterministic
 
     opts = req.options or {}
@@ -50,6 +57,7 @@ def stream_analysis_pipeline(req: AnalyzeRequest) -> Iterator[dict[str, Any]]:
     # 快路径：整条管线强制确定性，避免 classifier/writer 再串行打 LLM
     set_force_deterministic(fast)
     try:
+        raise_if_cancelled(cancel)
         yield {"type": "task_created", "company_id": req.company_id}
 
         # 1) 评分内核（确定性，唯一事实源）
@@ -67,6 +75,7 @@ def stream_analysis_pipeline(req: AnalyzeRequest) -> Iterator[dict[str, Any]]:
             "summary": f"等级 {risk.get('grade')} · 危险度 {risk.get('score')}",
         }
 
+        raise_if_cancelled(cancel)
         # 2) 分类
         yield {"type": "agent_start", "role": "classifier", "label": _AGENT_LABELS["classifier"]}
         classification = classify_company(company, metrics)
@@ -80,6 +89,7 @@ def stream_analysis_pipeline(req: AnalyzeRequest) -> Iterator[dict[str, Any]]:
             "summary": f"赛道 {cls_out.get('category')}",
         }
 
+        raise_if_cancelled(cancel)
         # 3) 规划
         yield {"type": "agent_start", "role": "planner", "label": _AGENT_LABELS["planner"]}
         planner = plan_research(risk, {**company, "metrics": metrics}, classification.output)
@@ -94,6 +104,7 @@ def stream_analysis_pipeline(req: AnalyzeRequest) -> Iterator[dict[str, Any]]:
             "summary": f"发现 {len(data_gaps)} 项数据缺口",
         }
 
+        raise_if_cancelled(cancel)
         # 4) 研究
         yield {"type": "agent_start", "role": "researcher", "label": _AGENT_LABELS["researcher"]}
         cid, fid = _split_target(req.company_id)
@@ -110,6 +121,7 @@ def stream_analysis_pipeline(req: AnalyzeRequest) -> Iterator[dict[str, Any]]:
             "summary": f"命中 {len(research_found)} 维 · 缺口 {len(research_findings) - len(research_found)} 维",
         }
 
+        raise_if_cancelled(cancel)
         # 5) 写作
         yield {"type": "agent_start", "role": "writer", "label": _AGENT_LABELS["writer"]}
         writer = write_report(risk, classification.output, planner.output, researcher.output, company)
@@ -123,6 +135,7 @@ def stream_analysis_pipeline(req: AnalyzeRequest) -> Iterator[dict[str, Any]]:
             "summary": f"透传 {len(writer_out.get('disclosures') or [])} 条披露",
         }
 
+        raise_if_cancelled(cancel)
         # 汇总（与 run_analysis_pipeline 同构）
         agent_results = [classification, planner, researcher, writer]
         pipeline_mode = collect_agent_mode(*agent_results).value
