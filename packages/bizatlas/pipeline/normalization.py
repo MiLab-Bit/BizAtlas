@@ -510,5 +510,11 @@ class RecordNormalizer:
                     issues.append(_issue("OUT_OF_RANGE", "ratio", "关联比例必须在 0..1"))
         external = self._pick(raw, "external_id", COMPANY_FIELDS["external_id"], RecordType.RELATION.value)
         target_key = target.get("credit_code") or _normal_name(target.get("name", ""))
+        # 关联两端指向同一企业：担保自担保、投资自投资会让图谱自环，源头隔离而不是写进库
+        source_key = company.get("credit_code") or _normal_name(company.get("name", ""))
+        if source_key and target_key and source_key == target_key:
+            issues.append(
+                _issue("CROSS_FIELD_CONSTRAINT", "source,target", "关联两端指向同一企业（自关联）")
+            )
         external_key = str(external).strip() if external is not None else stable_id("relation", company_key or "unknown", target_key, relation or "unknown", dates["start_date"] or "", length=32)
         return self._finish(source_id, RecordType.RELATION.value, external_key, company_key, payload, raw, observed, issues, warnings)
