@@ -166,7 +166,11 @@ async def get_due_diligence_wf(workflow_id: str) -> dict[str, Any]:
 
 
 async def advance_due_diligence_wf(
-    workflow_id: str, action: str, confirm: bool, manual_flags: dict[str, bool] | None
+    workflow_id: str,
+    action: str,
+    confirm: bool,
+    manual_flags: dict[str, bool] | None,
+    actor: str = "unknown",
 ) -> dict[str, Any]:
     from bizatlas.temporal.workflows.due_diligence import DueDiligenceWorkflow
 
@@ -174,7 +178,7 @@ async def advance_due_diligence_wf(
     handle = client.get_workflow_handle(workflow_id)
     try:
         return await handle.execute_update(
-            DueDiligenceWorkflow.advance, args=[action, confirm, manual_flags]
+            DueDiligenceWorkflow.advance, args=[action, confirm, manual_flags, actor]
         )
     except Exception:
         # submit 是终态：Workflow 完成可能先于 Update 回值（AcceptedUpdateCompletedWorkflow），

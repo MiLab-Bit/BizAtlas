@@ -46,6 +46,11 @@ def test_due_diligence_fixture_flow():
     )
     assert reviewed["review_passed"] is True
 
-    submitted = advance_due_diligence(wf["id"], action="submit", confirm=True)
+    submitted = advance_due_diligence(
+        wf["id"], action="submit", confirm=True, actor="analyst-1"
+    )
     assert submitted["stage"] == "submitted"
     assert submitted["report"].get("export_path")
+    # 单人流程照常放行，但审计链必须留名（谁确认了这次提交）
+    submit_evt = [h for h in submitted["history"] if h.get("action") == "submit"]
+    assert submit_evt and submit_evt[-1]["confirmed_by"] == "analyst-1"

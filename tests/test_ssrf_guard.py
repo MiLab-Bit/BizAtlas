@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import pytest
-
 from bizatlas.net.guard import (
     OutboundURLRejected,
     redact_detail,

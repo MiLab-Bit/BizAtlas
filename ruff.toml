@@ -4,3 +4,7 @@ target-version = "py311"
 [lint]
 select = ["E", "F", "W", "I"]
 ignore = ["E402", "E501", "E741"]
+
+[lint.per-file-ignores]
+# 从 /opt/shared/hermes_core 同步进来的共享库副本：保持与上游一致，不在本仓库改写风格。
+"packages/hermes_core/*" = ["I001", "F401", "F841"]

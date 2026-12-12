@@ -5,6 +5,7 @@ import queue
 import threading
 
 from bizatlas.agents.pipeline import run_analysis_pipeline
+from bizatlas.auth.rbac import Action, Principal
 from bizatlas.contracts.models import AnalyzeRequest, Envelope
 from bizatlas.data import repo
 from bizatlas.ingest.upload import ingest_metrics_file
@@ -12,7 +13,7 @@ from bizatlas.observability import observe
 from bizatlas.orchestrator.analyze import run_analyze
 from bizatlas.orchestrator.stream import stream_analysis_pipeline
 from bizatlas.orchestrator.trace import build_trace
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
 from apps.api.app.main import (
@@ -23,12 +24,15 @@ from apps.api.app.temporal_gateway import (
     get_pipeline,
     start_pipeline,
 )
+from apps.api.auth_deps import guard
 
 router = APIRouter()
 
 @router.post("/v1/analyze")
 @observe("api.analyze")
-def analyze(req: AnalyzeRequest) -> Envelope[dict]:
+def analyze(
+    req: AnalyzeRequest, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
     try:
         result = run_analyze(req)
     except ValueError as exc:
@@ -46,7 +50,9 @@ def analyze(req: AnalyzeRequest) -> Envelope[dict]:
 
 @router.post("/v1/analyze/pipeline")
 @observe("api.analyze_pipeline")
-async def analyze_pipeline(req: AnalyzeRequest) -> Envelope[dict]:
+async def analyze_pipeline(
+    req: AnalyzeRequest, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
     """多 Agent 管线研判：确定性内核 + 分类/规划/研究/写作 Agent。
 
     返回管线完整产出，并附带可视化执行迹 trace（Agent 卡 / 工具调用 /
@@ -94,7 +100,9 @@ async def analyze_pipeline(req: AnalyzeRequest) -> Envelope[dict]:
     )
 
 @router.post("/v1/analyze/pipeline/async")
-async def analyze_pipeline_async(req: AnalyzeRequest) -> Envelope[dict]:
+async def analyze_pipeline_async(
+    req: AnalyzeRequest, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
     """异步研判：立即返回 {workflow_id, status}，客户端轮询 /v1/analyze/pipeline/{workflow_id}。
 
     仅当启用 Temporal 时可用。长任务且客户端可轮询时优先用这个 —— API 不必挂住连接，
@@ -109,7 +117,9 @@ async def analyze_pipeline_async(req: AnalyzeRequest) -> Envelope[dict]:
     return Envelope(ok=True, data=out, meta={"engine": "temporal"})
 
 @router.get("/v1/analyze/pipeline/{workflow_id}")
-async def analyze_pipeline_status(workflow_id: str) -> Envelope[dict]:
+async def analyze_pipeline_status(
+    workflow_id: str, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
     """查询 Temporal 研判工作流进度/结果（进度事件供前端渲染）。
 
     仅当启用 Temporal 时可用；否则返回 404 指引。
@@ -129,6 +139,7 @@ async def analyze_pipeline_stream(
     task: str = "analyze_risk",
     fast: bool = False,
     workflow_id: str | None = None,
+    principal: Principal = Depends(guard(Action.ANALYZE)),
 ):
     """多 Agent 管线实时流（SSE）：逐步推送 Agent 状态/事件，结束时附完整 trace。
 
@@ -221,6 +232,7 @@ async def quick_upload_analyze(
     industry: str = Form(""),
     file: UploadFile = File(...),
     request: Request = None,
+    principal: Principal = Depends(guard(Action.DATA_WRITE)),
 ) -> Envelope[dict]:
     company = repo.create_company(name, industry)
     content = await _validate_upload(file, request)
