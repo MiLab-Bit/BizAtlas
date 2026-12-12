@@ -23,8 +23,35 @@ def test_short_secret_is_fatal():
 
 def test_strong_secret_passes():
     validate_security_settings(
-        Settings(bizatlas_auth_disabled=False, bizatlas_auth_secret="x" * 64)
+        Settings(
+            bizatlas_auth_disabled=False,
+            bizatlas_auth_secret="x" * 64,
+            bizatlas_integrity_secret="y" * 64,
+        )
     )
+
+
+def test_prod_without_integrity_secret_is_fatal():
+    """报告签名密钥缺失：sign() 会回落到仓库里的开发密钥，防篡改等于没有。"""
+    with pytest.raises(InsecureConfigError):
+        validate_security_settings(
+            Settings(
+                bizatlas_auth_disabled=False,
+                bizatlas_auth_secret="x" * 64,
+                bizatlas_integrity_secret="",
+            )
+        )
+
+
+def test_short_integrity_secret_is_fatal():
+    with pytest.raises(InsecureConfigError):
+        validate_security_settings(
+            Settings(
+                bizatlas_auth_disabled=False,
+                bizatlas_auth_secret="x" * 64,
+                bizatlas_integrity_secret="short",
+            )
+        )
 
 
 def test_disabled_mode_is_allowed_explicitly():

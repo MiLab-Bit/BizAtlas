@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     bizatlas_auth_disabled: bool = False
     bizatlas_auth_secret: str = ""
 
+    # 报告完整性签名密钥（HMAC-SHA256）。生产态（鉴权开启）要求非空且 >= 32 字符，
+    # 否则启动失败：缺失时 sign() 会回落到仓库内的开发密钥，等于防篡改签名人人可伪造。
+    bizatlas_integrity_secret: str = ""
+
     # 一次性首管理员引导令牌：设非空时，/v1/admin/bootstrap 在系统无 admin 时可用。
     # 留空则该端点永久 401（禁用引导）。建议部署时生成一个强随机值。
     bizatlas_bootstrap_token: str = ""
@@ -128,4 +132,14 @@ def validate_security_settings(settings: "Settings | None" = None) -> None:
     if len(s.bizatlas_auth_secret) < 32:
         raise InsecureConfigError(
             f"BIZATLAS_AUTH_SECRET 过短（{len(s.bizatlas_auth_secret)} 字符，要求 >=32）"
+        )
+    # 报告签名同理：开发密钥写在仓库里，留空等于「签名可被任何人重算」，防篡改失效。
+    if not s.bizatlas_integrity_secret:
+        raise InsecureConfigError(
+            "BIZATLAS_AUTH_DISABLED=false 但 BIZATLAS_INTEGRITY_SECRET 为空：报告签名会回落到"
+            "内置开发密钥，任何人可伪造。请注入 >=32 字符随机串。"
+        )
+    if len(s.bizatlas_integrity_secret) < 32:
+        raise InsecureConfigError(
+            f"BIZATLAS_INTEGRITY_SECRET 过短（{len(s.bizatlas_integrity_secret)} 字符，要求 >=32）"
         )
