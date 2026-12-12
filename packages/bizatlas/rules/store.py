@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -11,15 +13,80 @@ from bizatlas.data.db import get_connection
 from bizatlas.rules.engine import load_rules as load_file_rules
 from bizatlas.rules.engine import rule_fingerprint
 
+logger = logging.getLogger("bizatlas.rules.store")
+
+RULES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS rules (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  dimension TEXT,
+  payload_json TEXT,
+  version TEXT,
+  status TEXT
+);
+"""
+
 
 def custom_rules_path() -> Path:
     return Path(get_settings().bizatlas_rules_dir) / "custom_pilot.yaml"
 
 
+def rules_db_path() -> Path:
+    """规则库路径：显式配置优先，否则落在业务库同目录的 rules.sqlite。"""
+    settings = get_settings()
+    if settings.bizatlas_rules_db_path:
+        return Path(settings.bizatlas_rules_db_path)
+    return Path(settings.bizatlas_db_path).parent / "rules.sqlite"
+
+
+def _migrate_legacy_rows(conn: sqlite3.Connection) -> None:
+    """把业务库里历史 rules 表的行搬一次（幂等：目标非空即跳过）。
+
+    拆分前 rules 与业务表同库；迁移失败不能影响规则读取——文件规则始终可用。
+    """
+    try:
+        if conn.execute("SELECT count(*) FROM rules").fetchone()[0]:
+            return
+        legacy = get_connection()
+        try:
+            try:
+                rows = legacy.execute(
+                    "SELECT id, name, dimension, payload_json, version, status FROM rules"
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return  # 老库里没有这张表：全新部署
+        finally:
+            legacy.close()
+        for r in rows:
+            conn.execute(
+                "INSERT OR REPLACE INTO rules (id, name, dimension, payload_json, version, status) "
+                "VALUES (?,?,?,?,?,?)",
+                (r["id"], r["name"], r["dimension"], r["payload_json"], r["version"], r["status"]),
+            )
+        if rows:
+            conn.commit()
+            logger.info("规则库拆分：从业务库迁移 %d 条规则到 %s", len(rows), rules_db_path())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("规则库迁移跳过：%s: %s", type(exc).__name__, exc)
+
+
+def get_rules_connection() -> sqlite3.Connection:
+    """规则库连接（独立文件，不与业务写入抢锁）。"""
+    path = rules_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.executescript(RULES_SCHEMA)
+    _migrate_legacy_rows(conn)
+    return conn
+
+
 def load_all_rules() -> list[dict[str, Any]]:
     rules = load_file_rules()
-    # DB custom rules
-    conn = get_connection()
+    # DB custom rules（独立规则库）
+    conn = get_rules_connection()
     try:
         rows = conn.execute(
             "SELECT id, name, dimension, payload_json, version, status FROM rules"
@@ -63,8 +130,8 @@ def save_pilot_rule(rule: dict[str, Any]) -> dict[str, Any]:
         encoding="utf-8",
     )
 
-    # upsert db
-    conn = get_connection()
+    # upsert db（独立规则库）
+    conn = get_rules_connection()
     try:
         conn.execute(
             "INSERT OR REPLACE INTO rules (id, name, dimension, payload_json, version, status) "
