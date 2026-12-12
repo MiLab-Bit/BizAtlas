@@ -133,8 +133,9 @@ async def _inprocess_events(
 ) -> AsyncIterator[dict[str, Any]]:
     """把同步生成器搬进线程，避免阻塞事件循环；异常统一成 error 事件。
 
-    cancel 被置位（客户端断开）后立刻停止转发并停止入队，避免「没人消费的队列
-    越积越多」——研判线程本身无法强杀，但连接侧的资源必须马上释放。
+    cancel 被置位（客户端断开）后：1) 停止转发与入队（释放连接侧资源）；
+    2) 把令牌传进管线，在阶段边界抛 `Cancelled` 真正停掉后续 Agent
+    （单次 LLM 调用不可中断，最坏情况是当前这步跑完）。
     """
     import asyncio
     import contextvars
@@ -147,11 +148,16 @@ async def _inprocess_events(
         return cancel is not None and cancel.is_set()
 
     def _run() -> None:
+        from bizatlas.orchestrator.cancel import Cancelled
+
         try:
-            for ev in stream_fn(req):
+            for ev in stream_fn(req, cancel=cancel):
                 if _cancelled():
                     return
                 loop.call_soon_threadsafe(queue.put_nowait, ev)
+        except Cancelled:
+            # 客户端已断开：不再产事件，也不再进入下一个 Agent
+            return
         except Exception as exc:  # noqa: BLE001
             import logging
 
@@ -170,7 +176,14 @@ async def _inprocess_events(
 
     ctx.run(lambda: loop.run_in_executor(None, _run))
     while True:
-        ev = await queue.get()
+        if _cancelled():
+            return
+        try:
+            # 带超时等待：断连时即便后台还在长调用里，也能在一个心跳周期内收尾，
+            # 而不是干等到下一个事件到来才发现没人要了。
+            ev = await asyncio.wait_for(queue.get(), timeout=1.0)
+        except TimeoutError:
+            continue
         if ev is None or _cancelled():
             return
         yield ev
