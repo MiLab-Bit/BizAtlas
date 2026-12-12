@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 
 from bizatlas.contracts.models import Envelope, HealthData
-from bizatlas.data.db import init_db
+from bizatlas.data.db import get_connection
 from bizatlas.data.registry import provider_health_list
 from bizatlas.ingest.fixtures import list_fixtures
 from bizatlas.llm.client import llm_configured
@@ -29,9 +29,11 @@ def healthz() -> dict:
 def health() -> Envelope[HealthData]:
     db_ok = False
     try:
-        init_db()
+        # 探活只做一句只读查询：init_db 会跑整套 DDL 与迁移，绝不能挂在每次健康检查上
+        # （探针 10s 一次 = 每分钟全量 DDL，还会和写入抢锁）。
+        get_connection().execute("SELECT 1").fetchone()
         db_ok = True
-    except Exception:
+    except Exception:  # noqa: BLE001
         db_ok = False
 
     data = HealthData(

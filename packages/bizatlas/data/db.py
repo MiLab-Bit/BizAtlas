@@ -229,8 +229,13 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
         )
     path = Path(db_path or settings.bizatlas_db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(str(path), timeout=15)
     conn.row_factory = sqlite3.Row
+    # 并发：WAL 让「读不阻塞写」，busy_timeout 把锁冲突从立即报错改为等待。
+    # 注：foreign_keys 暂不打开——RAG 的 fixture 索引会写「无 documents 行」的合成
+    # chunk，打开后该路径直接 IntegrityError（待补合成文档归属后再开，见清单 P2）。
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
     return conn
 
 
@@ -244,6 +249,11 @@ def init_db(db_path: str | None = None) -> Path:
         # 新增列用 ALTER 补（列已存在时静默跳过）。
         try:
             conn.execute("ALTER TABLE financial_metrics ADD COLUMN evidence_refs TEXT")
+        except sqlite3.OperationalError:
+            pass
+        # 指标可信度：原先读路径写死 0.95，等于对所有来源统一「高可信」；改为如实落库。
+        try:
+            conn.execute("ALTER TABLE financial_metrics ADD COLUMN confidence REAL")
         except sqlite3.OperationalError:
             pass
         # 双模型槽位：已存在的 model_providers 表补齐 slot 列（默认 'text'）
