@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx
-from bizatlas.config import get_settings
+from bizatlas.config import InsecureConfigError, get_settings
 from bizatlas.data.db import init_db
 from bizatlas.identity.crypto import PROVIDER_PRESETS
 from bizatlas.net.guard import OutboundURLRejected, redact_detail, validate_outbound_url
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field
 from apps.api.audit_middleware import AuditMiddleware
 from apps.api.observability_middleware import ObservabilityMiddleware
 
+logger = logging.getLogger("bizatlas.api")
 settings = get_settings()
 
 
@@ -34,6 +36,10 @@ async def lifespan(app: FastAPI):
 
         boot = run_startup_bootstrap()
         app.state.bootstrap = boot
+    except InsecureConfigError:
+        # 安全配置不成立：直接终止启动，不能「带病对外服务」
+        logger.error("startup aborted: insecure configuration (auth enabled without secret)")
+        raise
     except Exception as exc:  # noqa: BLE001
         app.state.bootstrap = {"error": str(exc)}
     yield
@@ -314,7 +320,7 @@ class AuthEnforcementMiddleware(BaseHTTPMiddleware):
         if not path.startswith("/v1/") or path in _PUBLIC_PATHS:
             return await call_next(request)
         settings = get_settings()
-        if settings.bizatlas_auth_disabled or not settings.bizatlas_auth_secret:
+        if settings.bizatlas_auth_disabled:
             return await call_next(request)
         auth = request.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):

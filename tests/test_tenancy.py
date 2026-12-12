@@ -124,7 +124,7 @@ def test_api_isolates_two_registered_users(monkeypatch):
 
     from apps.api.app.main import app
 
-    secret = "tenancy-test-secret"
+    secret = "tenancy-test-secret-" + "0" * 32
     monkeypatch.setenv("BIZATLAS_AUTH_DISABLED", "false")
     monkeypatch.setenv("BIZATLAS_AUTH_SECRET", secret)
     get_settings.cache_clear()

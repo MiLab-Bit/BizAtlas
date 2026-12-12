@@ -34,7 +34,7 @@ def _bearer(scope) -> str | None:
 def resolve_principal(token: str | None) -> Principal | None:
     """无令牌 → None；令牌无效 → None（由接口层统一回 401）。"""
     settings = get_settings()
-    if settings.bizatlas_auth_disabled or not settings.bizatlas_auth_secret:
+    if settings.bizatlas_auth_disabled:
         return anonymous_admin()
     if not token:
         return None

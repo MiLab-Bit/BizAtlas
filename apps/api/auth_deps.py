@@ -33,7 +33,7 @@ def get_principal(request: Request, authorization: Optional[str] = Header(defaul
     if cached is not None:
         return cached
     settings = get_settings()
-    if settings.bizatlas_auth_disabled or not settings.bizatlas_auth_secret:
+    if settings.bizatlas_auth_disabled:
         principal = anonymous_admin()
         request.state.principal = principal
         return principal

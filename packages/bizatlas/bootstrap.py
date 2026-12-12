@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from bizatlas.config import get_settings
+from bizatlas.config import get_settings, validate_security_settings
 
 logger = logging.getLogger("bizatlas.bootstrap")
 
@@ -126,16 +126,14 @@ _LAST_BOOT: dict[str, Any] = {}
 
 
 def check_auth_posture() -> dict[str, Any]:
-    """启动时校验鉴权态势：开启但无密钥 = 配置错误，告警。"""
+    """启动时校验鉴权态势：开启但密钥缺失/过短 = 配置不成立，直接拒绝启动。"""
     settings = get_settings()
     if settings.bizatlas_auth_disabled:
-        logger.info("auth disabled (dev mode) — 生产部署应设 BIZATLAS_AUTH_DISABLED=false")
-        return {"auth_disabled": True, "warning": False}
-    if not settings.bizatlas_auth_secret:
         logger.warning(
-            "auth ENABLED 但 BIZATLAS_AUTH_SECRET 为空：端点将因缺密钥而放行，属配置错误，须补密钥"
+            "auth disabled (dev mode)：匿名 ADMIN 放行。生产部署必须设 BIZATLAS_AUTH_DISABLED=false"
         )
-        return {"auth_disabled": False, "warning": True, "reason": "auth 开启但缺密钥"}
+        return {"auth_disabled": True, "warning": True}
+    validate_security_settings(settings)
     return {"auth_disabled": False, "warning": False}
 
 

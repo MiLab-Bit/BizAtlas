@@ -29,7 +29,7 @@ def identity_db(monkeypatch):
     tmp = tempfile.mkdtemp()
     db_path = os.path.join(tmp, "identity.sqlite")
     monkeypatch.setenv("BIZATLAS_DB_PATH", db_path)
-    monkeypatch.setenv("BIZATLAS_AUTH_SECRET", "test-secret")
+    monkeypatch.setenv("BIZATLAS_AUTH_SECRET", "test-secret-" + "0" * 32)
     get_settings.cache_clear()
     init_db(db_path)
     yield db_path

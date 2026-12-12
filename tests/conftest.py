@@ -24,6 +24,9 @@ from pathlib import Path
 
 import pytest
 
+# 鉴权：测试默认显式走演示态（匿名 ADMIN）。需要验证鉴权行为的用例自行改成
+# BIZATLAS_AUTH_DISABLED=false + BIZATLAS_AUTH_SECRET=...；生产态缺密钥会启动失败。
+os.environ["BIZATLAS_AUTH_DISABLED"] = "true"
 # 邮箱验证默认关闭：注册即视为已验证（向后兼容旧演示/测试无感）。
 os.environ["EMAIL_VERIFICATION_ENABLED"] = "false"
 os.environ["SMTP_ENABLED"] = "false"

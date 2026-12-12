@@ -54,9 +54,9 @@ class Settings(BaseSettings):
     bizatlas_allow_private_outbound: bool = False
 
     # —— 阶段 3：企业化部署鉴权 ——
-    # bizatlas_auth_disabled 默认 True：保持旧演示/前端无感（等价 ADMIN 放行）。
-    # 生产部署：设 bizatlas_auth_disabled=false 并提供 bizatlas_auth_secret，
-    # 端点即启用 RBAC。
+    # bizatlas_auth_disabled 默认 False：默认即启用鉴权。仅本地演示/离线脚本才显式设 true
+    # （等价匿名 ADMIN 放行）。启用鉴权时 bizatlas_auth_secret 必须非空且 >= 32 字符，
+    # 否则启动失败（见 validate_security_settings，绝不静默放行）。
     bizatlas_auth_disabled: bool = False
     bizatlas_auth_secret: str = ""
 
@@ -102,6 +102,30 @@ class Settings(BaseSettings):
         return ROOT
 
 
+class InsecureConfigError(RuntimeError):
+    """安全配置不成立：宁可拒绝启动，也不带着「看起来开着、实际全放行」的状态上线。"""
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def validate_security_settings(settings: "Settings | None" = None) -> None:
+    """启动期安全自检（fail-closed）。
+
+    历史问题：鉴权开启但密钥为空时，各层 middleware 会把请求当匿名 ADMIN 放行，
+    等于「配置写着启用、实际完全开放」。这里把这种模糊态变成启动失败。
+    """
+    s = settings or get_settings()
+    if s.bizatlas_auth_disabled:
+        return
+    if not s.bizatlas_auth_secret:
+        raise InsecureConfigError(
+            "BIZATLAS_AUTH_DISABLED=false 但 BIZATLAS_AUTH_SECRET 为空：鉴权会退化成匿名放行。"
+            "请注入密钥（>=32 字符），或本地演示显式设 BIZATLAS_AUTH_DISABLED=true。"
+        )
+    if len(s.bizatlas_auth_secret) < 32:
+        raise InsecureConfigError(
+            f"BIZATLAS_AUTH_SECRET 过短（{len(s.bizatlas_auth_secret)} 字符，要求 >=32）"
+        )

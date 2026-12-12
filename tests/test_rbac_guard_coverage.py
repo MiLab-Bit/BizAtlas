@@ -92,7 +92,7 @@ def test_viewer_can_read():
     assert authorize(Role.VIEWER, Action.ANALYZE)
 
 
-def _auth_headers(role: Role, secret: str = "test-guard-secret") -> dict[str, str]:
+def _auth_headers(role: Role, secret: str = "test-guard-secret-" + "0" * 32) -> dict[str, str]:
     from bizatlas.auth.rbac import issue_token
 
     return {"Authorization": f"Bearer {issue_token(f'u-{role.value}', role, secret)}"}
@@ -104,7 +104,7 @@ def auth_on(monkeypatch):
     from bizatlas.config import get_settings
 
     monkeypatch.setenv("BIZATLAS_AUTH_DISABLED", "false")
-    monkeypatch.setenv("BIZATLAS_AUTH_SECRET", "test-guard-secret")
+    monkeypatch.setenv("BIZATLAS_AUTH_SECRET", "test-guard-secret-" + "0" * 32)
     get_settings.cache_clear()
     yield
     monkeypatch.delenv("BIZATLAS_AUTH_DISABLED", raising=False)

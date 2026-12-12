@@ -44,7 +44,7 @@ def test_metrics_endpoint(client):
 # —— RBAC 门禁（开启鉴权后）——
 @pytest.fixture
 def auth_client():
-    secret = "test-secret-phase3"
+    secret = "test-secret-phase3" + ("0" * 32)
     saved = {k: os.environ.get(k) for k in ("BIZATLAS_AUTH_DISABLED", "BIZATLAS_AUTH_SECRET")}
     os.environ["BIZATLAS_AUTH_SECRET"] = secret
     os.environ["BIZATLAS_AUTH_DISABLED"] = "false"
