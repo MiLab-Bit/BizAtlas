@@ -510,9 +510,20 @@ class RecordNormalizer:
                     issues.append(_issue("OUT_OF_RANGE", "ratio", "关联比例必须在 0..1"))
         external = self._pick(raw, "external_id", COMPANY_FIELDS["external_id"], RecordType.RELATION.value)
         target_key = target.get("credit_code") or _normal_name(target.get("name", ""))
-        # 关联两端指向同一企业：担保自担保、投资自投资会让图谱自环，源头隔离而不是写进库
-        source_key = company.get("credit_code") or _normal_name(company.get("name", ""))
-        if source_key and target_key and source_key == target_key:
+        # 关联两端指向同一企业：担保自担保、投资自投资会让图谱自环，源头隔离而不是写进库。
+        # 两侧可能只给了一种标识（一端有信用代码、另一端只给同名），所以比可用标识的交集，
+        # 而不是各取一个再比——那样会漏掉「一端代码 + 另一端同名」的自关联。
+        source_ids = {
+            value
+            for value in (company.get("credit_code"), _normal_name(company.get("name", "")))
+            if value
+        }
+        target_ids = {
+            value
+            for value in (target.get("credit_code"), _normal_name(target.get("name", "")))
+            if value
+        }
+        if source_ids & target_ids:
             issues.append(
                 _issue("CROSS_FIELD_CONSTRAINT", "source,target", "关联两端指向同一企业（自关联）")
             )

@@ -148,7 +148,7 @@ CREATE TABLE IF NOT EXISTS pipeline_record_targets (
   run_id TEXT NOT NULL,
   batch_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  PRIMARY KEY(record_id, target_table, target_key),
+  PRIMARY KEY(record_id, target_table, target_key, run_id),
   FOREIGN KEY(record_id) REFERENCES pipeline_records(id)
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_targets_run

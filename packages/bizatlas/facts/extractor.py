@@ -90,14 +90,33 @@ ROLE_WORDS = {
 }
 
 
+# 只剥离「角色标签」，不剥连接词：「远大与新材料股份有限公司」里的「与」是名称的一部分，
+# 按连接词切分会把官方名称截成另一个主体，进而把事实挂错公司。
+ROLE_MARKERS = (
+    "当事人",
+    "被执行人",
+    "被申请人",
+    "申请执行人",
+    "申请人",
+    "原告",
+    "被告",
+    "本局决定对",
+    "我局决定对",
+    "本院决定对",
+    "决定对",
+    "甲为",
+    "乙为",
+)
+# 叙事前缀与开头介词：只处理名称起始处，"我局对远大…" 剥成 "远大…"
+_LEADING_NOISE = re.compile(r"^(?:本局|我局|本院|监管局|法院|经查|经查明|近日|于|对|与|诉|及|将)+")
+
+
 def clean_full_name(raw):
     value = raw
-    markers = ["当事人", "被执行人", "被申请人", "申请执行人", "申请人", "原告", "被告",
-               "本局决定对", "我局决定对", "本院决定对", "决定对", "甲为", "乙为", "对", "与", "诉", "若"]
-    for marker in markers:
+    for marker in ROLE_MARKERS:
         if marker in value:
             value = value.rsplit(marker, 1)[1]
-    value = re.sub(r"^(?:本局|我局|本院|监管局|法院|经查|经查明|近日|于)+", "", value)
+    value = _LEADING_NOISE.sub("", value)
     return value
 
 
@@ -342,6 +361,16 @@ def scope_decision(document, text, trigger_start, trigger_end, event_type, statu
         if "澄清" in title and re.search(r"媒体|报道|转载|网传", sentence) and not re.search(r"决定|收到|已处罚", sentence[trigger_start-left:]):
             return "suppress", "unconfirmed_media_current_state"
         if re.search(r"未收到[^。]*(?:行政处罚|立案)|不存在[^。]*(?:被处罚|罚款|立案调查)|未发生上述|未有被", sentence):
+            return "suppress", "explicit_negation"
+        # 直接否定：「未被处罚」「未立案调查」「尚未受到行政处罚」。
+        # 否定词必须紧贴动作（中间只允许「被/遭受/受到/行政」这类词），否则
+        # 「因未按规定披露被处罚」这种“有否定词但事实成立”的句子会被误杀。
+        if re.search(
+            r"(?:尚未|未曾|并未|没有被|未|没有)"
+            r"(?:被|遭|遭受|受到|曾)?\s*(?:行政)?\s*"
+            r"(?:处罚|罚款|立案|调查|查处|追究|起诉)",
+            sentence,
+        ):
             return "suppress", "explicit_negation"
     if event_type == "administrative_penalty" and re.search(r"如果|若|可以依法|可依法|仅为法律|法律后果说明", sentence):
         if not re.search(r"本局.*决定|已作出|于\d{4}.*作出", sentence):

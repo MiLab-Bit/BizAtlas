@@ -302,6 +302,35 @@ def init_db(db_path: str | None = None) -> Path:
                 conn.execute(col_sql)
             except sqlite3.OperationalError:
                 pass
+        # 目标台账主键补 run_id：旧表只按 (record_id,target_table,target_key) 去重，
+        # 后续运行更新同一记录时写入被忽略，target 永远挂在第一次的 run 下，
+        # 新运行核验就拿不到自己写过的行。主键变更只能重建表。
+        targets_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='pipeline_record_targets'"
+        ).fetchone()
+        if targets_row and "run_id)" not in (targets_row["sql"] or ""):
+            conn.executescript(
+                """
+                ALTER TABLE pipeline_record_targets RENAME TO pipeline_record_targets_legacy;
+                CREATE TABLE pipeline_record_targets (
+                  record_id TEXT NOT NULL,
+                  org_id TEXT NOT NULL,
+                  target_table TEXT NOT NULL,
+                  target_key TEXT NOT NULL,
+                  run_id TEXT NOT NULL,
+                  batch_id TEXT NOT NULL,
+                  created_at TEXT NOT NULL,
+                  PRIMARY KEY(record_id, target_table, target_key, run_id)
+                );
+                INSERT INTO pipeline_record_targets
+                  (record_id, org_id, target_table, target_key, run_id, batch_id, created_at)
+                SELECT record_id, org_id, target_table, target_key, run_id, batch_id, created_at
+                FROM pipeline_record_targets_legacy;
+                DROP TABLE pipeline_record_targets_legacy;
+                CREATE INDEX IF NOT EXISTS idx_pipeline_targets_run
+                  ON pipeline_record_targets(org_id, run_id, target_table);
+                """
+            )
         # —— 多租户：业务表补 org_id（存量行落 org-legacy，后续按需转组织）——
         for table in TENANT_TABLES:
             try:

@@ -360,8 +360,9 @@ class PipelineStore:
         )
         for target_table, target_key in targets:
             conn.execute(
-                """INSERT OR IGNORE INTO pipeline_record_targets
-                (record_id,org_id,target_table,target_key,run_id,batch_id,created_at) VALUES (?,?,?,?,?,?,?)""",
+                """INSERT INTO pipeline_record_targets
+                (record_id,org_id,target_table,target_key,run_id,batch_id,created_at) VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT(record_id,target_table,target_key,run_id) DO NOTHING""",
                 (record_id, run["org_id"], target_table, target_key, run["id"], batch["id"], now),
             )
         conn.execute(
@@ -911,6 +912,7 @@ class PipelineStore:
                 "superseded_targets": superseded,
                 "current_source_record_count": source_records,
                 "run_status": run["status"], "quarantined_count": run["quarantined_count"],
+                "stale_records": run["stale_count"] if "stale_count" in run.keys() else 0,
             }
         finally:
             conn.close()
@@ -957,9 +959,13 @@ class PipelineStore:
                     candidates.append((float(expected[name]), payload.get("period")))
             if not candidates:
                 return []
+            # 期望报告期存在时，库内报告期为空同样算漂移：被清空的期间不能算「对上了」
             if any(
                 float(value) == actual
-                and (not period or not row["as_of"] or str(row["as_of"])[:10] == str(period)[:10])
+                and (
+                    not period
+                    or (row["as_of"] and str(row["as_of"])[:10] == str(period)[:10])
+                )
                 for value, period in candidates
             ):
                 return []
@@ -972,7 +978,9 @@ class PipelineStore:
                         "reason": f"值不符：库内 {row['value']} 期望 {expected_value}",
                     }
                 )
-            elif expected_period and row["as_of"] and str(row["as_of"])[:10] != str(expected_period)[:10]:
+            elif expected_period and (
+                not row["as_of"] or str(row["as_of"])[:10] != str(expected_period)[:10]
+            ):
                 drift.append(
                     {
                         "table": table,
@@ -999,11 +1007,11 @@ class PipelineStore:
             ):
                 return []
             source_name, target_name = pairs[-1]
-            if source_name and row["src"] and row["src"] != source_name:
+            if source_name and row["src"] != source_name:
                 drift.append(
                     {"table": table, "id": key, "reason": f"src 不符：库内 {row['src']} 期望 {source_name}"}
                 )
-            if target_name and row["dst"] and row["dst"] != target_name:
+            if target_name and row["dst"] != target_name:
                 drift.append(
                     {
                         "table": table,
