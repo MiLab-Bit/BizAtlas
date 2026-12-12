@@ -6,12 +6,11 @@
 import sqlite3
 
 import pytest
-from fastapi.testclient import TestClient
-
 
 # ---------- 数据源优雅降级（P0-③） ----------
 from bizatlas.data.providers_credit_bureau import fetch_credit_report
 from bizatlas.data.providers_invoice import extract_invoice
+from fastapi.testclient import TestClient
 
 
 def test_credit_bureau_empty_name():
@@ -119,7 +118,7 @@ def test_mcp_call_analyze():
 from apps.api.app.main import app
 
 
-def test_endpoints_smoke():
+def test_endpoints_smoke(auth_disabled_env):
     with TestClient(app) as c:
         r = c.get("/v1/companies/risky/contagion")
         assert r.status_code == 200
