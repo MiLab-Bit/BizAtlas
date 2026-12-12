@@ -325,6 +325,7 @@ def enrich_risk(
     # PD + 10 级主标尺（calibration 层）
     cal = calibrate(risk.model_dump(mode="json"))
     risk.pd = cal.pd
+    risk.pd_calibrated = cal.calibrated
     risk.master_scale = cal.master_scale
 
     # FICO 式 reason codes
@@ -352,6 +353,8 @@ def enrich_risk(
             "lgd": cal.lgd,
             "expected_loss": cal.expected_loss,
             "master_scale": cal.master_scale,
+            "calibrated": cal.calibrated,
+            "pd_basis": cal.pd_basis,
             "rationale": cal.rationale,
         },
     }

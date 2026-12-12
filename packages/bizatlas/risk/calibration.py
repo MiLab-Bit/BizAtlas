@@ -49,6 +49,9 @@ class CalibrationResult:
     calibrated_grade: str
     master_scale: str | None = None
     rationale: list[str] = field(default_factory=list)
+    # 明确区分「用先验算出来的 PD」与「用真实违约标签拟合过的 PD」
+    calibrated: bool = False
+    pd_basis: str = "expert_prior"
 
 
 # —— 银行内部评级主标尺（BBVA/IRB 风格，10 级，PD 为文档化先验）——
@@ -164,6 +167,8 @@ def calibrate(
         calibrated_grade=grade,
         master_scale=scale,
         rationale=rationale,
+        calibrated=False,  # 当前只有专家先验锚点，未用真实违约标签回测
+        pd_basis="expert_prior_logistic",
     )
 
 

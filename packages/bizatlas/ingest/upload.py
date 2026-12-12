@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from bizatlas.ingest.vision import run_vision_pipeline
 
 SUPPORTED_SUFFIXES = {".csv", ".tsv", ".txt", ".pdf"}
 
+
+logger = logging.getLogger("bizatlas.ingest")
 
 def ingest_metrics_file(company_id: str, filename: str, content: bytes) -> dict:
     suffix = Path(filename).suffix.lower()
@@ -82,10 +85,15 @@ def ingest_metrics_file(company_id: str, filename: str, content: bytes) -> dict:
         else:
             # csv: index as plain text rows
             index_text(doc_id, dest.read_text(encoding="utf-8-sig", errors="ignore"))
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        # 索引失败不影响上传入库，但 RAG 检索会缺这篇文档：留痕并显式标记
+        logger.warning("文档索引失败（RAG 检索将缺该文档）：%s: %s", type(exc).__name__, exc)
+        indexed = False
+    else:
+        indexed = True
 
     return {
+        "indexed": indexed,
         "document_id": doc_id,
         "filename": filename,
         "parser": parser,

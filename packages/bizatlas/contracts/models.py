@@ -135,6 +135,7 @@ class RiskResult(BaseModel):
     # —— B-RCF v2.0.0 融合层产物（向后兼容：均带默认值）——
     master_scale: str | None = None  # 10 级银行主标尺 AAA→D
     pd: float | None = None  # 违约概率（calibration 层）
+    pd_calibrated: bool = False  # False = 专家先验推算，未用真实违约标签校准
     modules: dict[str, Any] | None = None  # 财务困境/商业行为/reason codes 明细
     computed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
