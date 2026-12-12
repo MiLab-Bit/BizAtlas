@@ -234,36 +234,79 @@ def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     }
 
 
+def _run_report_result(
+    company_id: str, template_id: str, *, use_pipeline: bool
+) -> dict[str, Any]:
+    """跑一次研判（进程内或 Agent 管线），作为报告的数据源。"""
+    opts: dict[str, Any] = {"include_stress": False}
+    if use_pipeline:
+        opts["use_pipeline"] = True
+    req = AnalyzeRequest(
+        company_id=company_id,
+        intent="analyze_risk",
+        template_id=template_id,
+        options=opts,
+    )
+    if use_pipeline:
+        from bizatlas.agents.pipeline import run_analysis_pipeline
+
+        return run_analysis_pipeline(req)
+    return run_analyze(req)
+
+
+def _inject_pipeline_extras(payload: dict[str, Any], result: dict[str, Any]) -> None:
+    """管线产出（叙事/披露/模式）只在使用管线时注入，保持既有字段形状。"""
+    payload["narrative"] = result.get("narrative") or {}
+    payload["disclosures"] = result.get("disclosures") or []
+    payload["pipeline_mode"] = result.get("pipeline_mode")
+
+
+def _persist_report(
+    *,
+    result: dict[str, Any],
+    company_id: str,
+    template_id: str,
+    payload: dict[str, Any],
+    confirm_export: bool,
+    file_stem: str,
+    export_fn,
+) -> dict[str, Any]:
+    """落库 + （可选）导出与防篡改签名。导出/签名对两种报告完全同构，故共用。"""
+    cid = (result.get("company") or {}).get("id") or company_id
+    status = "exported" if confirm_export else "generated"
+    report_id = repo.save_report(cid, template_id, payload, status=status)
+
+    artifacts: dict[str, Any] = {}
+    integrity = None
+    if confirm_export:
+        artifacts = export_fn(report_id, payload)
+        # 报告防篡改：对导出载荷签名，落盘 .integrity.json，供独立复核
+        rec = sign(report_id, payload)
+        (repo.export_dir() / f"{report_id}_{file_stem}.integrity.json").write_text(
+            rec.model_dump_json(), encoding="utf-8"
+        )
+        integrity = rec.model_dump()
+
+    return {
+        "report_id": report_id,
+        "status": status,
+        "status_label": status_label(status, exported=confirm_export),
+        "analysis_title": payload.get("analysis_title"),
+        "integrity": integrity,
+        "artifacts": artifacts,
+        "summary": result.get("summary"),
+        "company": result.get("company"),
+    }
+
+
 def generate_onepager_report(
     company_id: str,
     *,
     confirm_export: bool = False,
     use_pipeline: bool = False,
 ) -> dict[str, Any]:
-    from bizatlas.agents.pipeline import run_analysis_pipeline
-
-    opts: dict[str, Any] = {"include_stress": False}
-    if use_pipeline:
-        opts["use_pipeline"] = True
-    result = (
-        run_analysis_pipeline(
-            AnalyzeRequest(
-                company_id=company_id,
-                intent="analyze_risk",
-                template_id="risk_onepager",
-                options=opts,
-            )
-        )
-        if use_pipeline
-        else run_analyze(
-            AnalyzeRequest(
-                company_id=company_id,
-                intent="analyze_risk",
-                template_id="risk_onepager",
-                options=opts,
-            )
-        )
-    )
+    """风险一页纸：研判 → 组版 → 润色 → （可选）导出 Markdown/DOCX/PDF + 签名。"""
+    result = _run_report_result(company_id, "risk_onepager", use_pipeline=use_pipeline)
     payload = result.get("onepager") or {}
     try:
         from bizatlas.llm.polish import polish_onepager_lede
@@ -275,50 +318,37 @@ def generate_onepager_report(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("尽调摘要润色失败：%s: %s", type(exc).__name__, exc)
-    # 多 Agent 流水线产出（writer-only 叙事 + 失败感知披露）注入报告
     if use_pipeline:
-        payload["narrative"] = result.get("narrative") or {}
-        payload["disclosures"] = result.get("disclosures") or []
-        payload["pipeline_mode"] = result.get("pipeline_mode")
-    cid = (result.get("company") or {}).get("id") or company_id
-    status = "exported" if confirm_export else "generated"
-    report_id = repo.save_report(cid, "risk_onepager", payload, status=status)
+        _inject_pipeline_extras(payload, result)
+
     markdown = render_onepager_markdown(payload)
 
-    export_path = None
-    docx_path = None
-    pdf_path = None
-    integrity = None
-    if confirm_export:
+    def _export(report_id: str, body: dict[str, Any]) -> dict[str, Any]:
         out_md = repo.export_dir() / f"{report_id}_onepager.md"
         out_md.write_text(markdown, encoding="utf-8")
-        export_path = str(out_md)
         out_docx = repo.export_dir() / f"{report_id}_onepager.docx"
-        export_onepager_docx(payload, out_docx)
-        docx_path = str(out_docx)
+        export_onepager_docx(body, out_docx)
         out_pdf = repo.export_dir() / f"{report_id}_onepager.pdf"
-        export_report_pdf(payload, out_pdf, kind="onepager")
-        pdf_path = str(out_pdf)
-        # 报告防篡改：对导出载荷签名，落盘 .integrity.json，供独立复核
-        rec = sign(report_id, payload)
-        (repo.export_dir() / f"{report_id}_onepager.integrity.json").write_text(
-            rec.model_dump_json(), encoding="utf-8"
-        )
-        integrity = rec.model_dump()
+        export_report_pdf(body, out_pdf, kind="onepager")
+        return {"export_path": str(out_md), "docx_path": str(out_docx), "pdf_path": str(out_pdf)}
 
+    base = _persist_report(
+        result=result,
+        company_id=company_id,
+        template_id="risk_onepager",
+        payload=payload,
+        confirm_export=confirm_export,
+        file_stem="onepager",
+        export_fn=_export,
+    )
+    artifacts = base.pop("artifacts")
     return {
-        "report_id": report_id,
-        "status": status,
-        "status_label": status_label(status, exported=confirm_export),
-        "analysis_title": payload.get("analysis_title"),
+        **base,
         "onepager": payload,
         "markdown": markdown,
-        "export_path": export_path,
-        "docx_path": docx_path,
-        "pdf_path": pdf_path,
-        "integrity": integrity,
-        "summary": result.get("summary"),
-        "company": result.get("company"),
+        "export_path": artifacts.get("export_path"),
+        "docx_path": artifacts.get("docx_path"),
+        "pdf_path": artifacts.get("pdf_path"),
     }
 
 
@@ -328,30 +358,8 @@ def generate_credit_report(
     confirm_export: bool = False,
     use_pipeline: bool = False,
 ) -> dict[str, Any]:
-    from bizatlas.agents.pipeline import run_analysis_pipeline
-
-    opts: dict[str, Any] = {"include_stress": False}
-    if use_pipeline:
-        opts["use_pipeline"] = True
-    result = (
-        run_analysis_pipeline(
-            AnalyzeRequest(
-                company_id=company_id,
-                intent="analyze_risk",
-                template_id="credit_assessment",
-                options=opts,
-            )
-        )
-        if use_pipeline
-        else run_analyze(
-            AnalyzeRequest(
-                company_id=company_id,
-                intent="analyze_risk",
-                template_id="credit_assessment",
-                options=opts,
-            )
-        )
-    )
+    """授信评估报告：研判 → 决策组版 → 分节润色 → （可选）导出 DOCX/PDF + 签名。"""
+    result = _run_report_result(company_id, "credit_assessment", use_pipeline=use_pipeline)
     metrics = result.get("metrics") or []
     risk = result.get("risk") or {}
     payload = build_credit_assessment(
@@ -369,39 +377,29 @@ def generate_credit_report(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("报告分节润色失败：%s: %s", type(exc).__name__, exc)
-    # 多 Agent 流水线产出注入报告
     if use_pipeline:
-        payload["narrative"] = result.get("narrative") or {}
-        payload["disclosures"] = result.get("disclosures") or []
-        payload["pipeline_mode"] = result.get("pipeline_mode")
-    cid = (result.get("company") or {}).get("id") or company_id
-    status = "exported" if confirm_export else "generated"
-    report_id = repo.save_report(cid, "credit_assessment", payload, status=status)
-    export_path = None
-    pdf_path = None
-    integrity = None
-    if confirm_export:
-        out = repo.export_dir() / f"{report_id}_credit.docx"
-        export_credit_docx(payload, out)
-        export_path = str(out)
-        out_pdf = repo.export_dir() / f"{report_id}_credit.pdf"
-        export_report_pdf(payload, out_pdf, kind="credit")
-        pdf_path = str(out_pdf)
-        rec = sign(report_id, payload)
-        (repo.export_dir() / f"{report_id}_credit.integrity.json").write_text(
-            rec.model_dump_json(), encoding="utf-8"
-        )
-        integrity = rec.model_dump()
+        _inject_pipeline_extras(payload, result)
 
+    def _export(report_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        out = repo.export_dir() / f"{report_id}_credit.docx"
+        export_credit_docx(body, out)
+        out_pdf = repo.export_dir() / f"{report_id}_credit.pdf"
+        export_report_pdf(body, out_pdf, kind="credit")
+        return {"export_path": str(out), "pdf_path": str(out_pdf)}
+
+    base = _persist_report(
+        result=result,
+        company_id=company_id,
+        template_id="credit_assessment",
+        payload=payload,
+        confirm_export=confirm_export,
+        file_stem="credit",
+        export_fn=_export,
+    )
+    artifacts = base.pop("artifacts")
     return {
-        "report_id": report_id,
-        "status": status,
-        "status_label": status_label(status, exported=confirm_export),
-        "analysis_title": payload.get("analysis_title"),
+        **base,
         "credit": payload,
-        "docx_path": export_path,
-        "pdf_path": pdf_path,
-        "integrity": integrity,
-        "summary": result.get("summary"),
-        "company": result.get("company"),
+        "docx_path": artifacts.get("export_path"),
+        "pdf_path": artifacts.get("pdf_path"),
     }
