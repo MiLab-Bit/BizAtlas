@@ -173,3 +173,85 @@ def test_data_wrapping_sections_is_not_flattened(tmp_path):
     )
     page = build_connector(_spec(tmp_path), "financial").read_page(PageRequest(limit=10))
     assert page.records == [{"record_id": "f1", "revenue": "100"}]
+
+
+def _write_many(tmp_path: Path, count: int) -> None:
+    body = "".join(
+        f"<record><record_id>f{index}</record_id><revenue>{index}</revenue>"
+        f"<updated_at>2026-02-01</updated_at></record>"
+        for index in range(count)
+    )
+    _write(tmp_path, f"<records>{body}</records>")
+
+
+def test_streaming_pages_cover_every_record_in_order(tmp_path):
+    """顺序流读不许漏条、不许乱序：分页结果必须是整份文档的滑动窗口。"""
+    _write_many(tmp_path, 1234)
+    connector = build_connector(_spec(tmp_path), "financial")
+    collected: list[str] = []
+    page = connector.read_page(PageRequest(limit=100))
+    while True:
+        collected.extend(row["record_id"] for row in page.records)
+        if not page.next_cursor:
+            break
+        page = connector.read_page(PageRequest(cursor=page.next_cursor, limit=100))
+    assert collected == [f"f{index}" for index in range(1234)]
+
+
+def test_streaming_replays_same_page_on_retry(tmp_path):
+    """提交失败会重放同一页；流只能前进，所以重放必须原样返回且不推进。"""
+    _write_many(tmp_path, 300)
+    connector = build_connector(_spec(tmp_path), "financial")
+    first = connector.read_page(PageRequest(limit=100))
+    replay = connector.read_page(PageRequest(limit=100))
+    assert replay.records == first.records
+    assert replay.next_cursor == first.next_cursor
+    second = connector.read_page(PageRequest(cursor=first.next_cursor, limit=100))
+    assert second.records[0]["record_id"] == "f100", "重放不能把游标往后带"
+
+
+def test_streaming_resumes_from_cursor_with_fresh_connector(tmp_path):
+    """恢复任务时是新连接器，要能从游标处重新定位。"""
+    _write_many(tmp_path, 500)
+    connector = build_connector(_spec(tmp_path), "financial")
+    page = connector.read_page(PageRequest(limit=50))
+    resumed = build_connector(_spec(tmp_path), "financial").read_page(
+        PageRequest(cursor=page.next_cursor, limit=50)
+    )
+    assert resumed.records[0]["record_id"] == "f50"
+
+
+def test_streaming_honours_time_window(tmp_path):
+    """流读的游标是「过滤后第几条」，窗口过滤后翻页不能错位。"""
+    body = "".join(
+        f"<record><record_id>f{index}</record_id><revenue>{index}</revenue>"
+        f"<updated_at>{'2025-01-01' if index % 2 else '2026-02-01'}</updated_at></record>"
+        for index in range(40)
+    )
+    _write(tmp_path, f"<records>{body}</records>")
+    connector = build_connector(_spec(tmp_path), "financial")
+    collected: list[str] = []
+    page = connector.read_page(PageRequest(limit=7, since="2026-01-01T00:00:00+00:00"))
+    while True:
+        collected.extend(row["record_id"] for row in page.records)
+        if not page.next_cursor:
+            break
+        page = connector.read_page(
+            PageRequest(cursor=page.next_cursor, limit=7, since="2026-01-01T00:00:00+00:00")
+        )
+    assert collected == [f"f{index}" for index in range(0, 40, 2)]
+
+
+def test_full_parse_limit_rejects_oversized_sectioned_document(tmp_path, monkeypatch):
+    """分节文档仍要整份解析，超过上限必须明确报错而不是吃内存。"""
+    from bizatlas.pipeline.connectors import XMLFileConnector
+
+    monkeypatch.setattr(XMLFileConnector, "FULL_PARSE_LIMIT", 10)
+    _write(
+        tmp_path,
+        "<data><financial><item><record_id>f1</record_id></item></financial>"
+        "<company><item><record_id>c1</record_id></item></company></data>",
+    )
+    spec = _spec(tmp_path, datasets={"financial": {}, "company": {}})
+    with pytest.raises(SchemaDriftError, match="超出整份解析上限"):
+        build_connector(spec, "financial").read_page(PageRequest(limit=10))
