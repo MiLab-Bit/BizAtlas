@@ -200,6 +200,7 @@ def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
         "metrics": metrics_dump,
         "metrics_count": len(metrics),
         "rules_hit": len(hits),
+        "rules": engine.diagnostics(),
         "report_id": None,
         "onepager": onepager,
         "graph": graph,
