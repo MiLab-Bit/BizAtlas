@@ -45,7 +45,12 @@ def test_rag_fixture_ask():
 
 def test_rag_index_roundtrip():
     init_db()
-    n = index_text("doc-test-rag", "流动比率为 0.85，资产负债率 75%。客户集中度偏高。")
+    # 分块必须有归属文档（外键约束），先登记再索引
+    from bizatlas.data import repo
+
+    co = repo.create_company("RAG 测试企业")
+    doc_id = repo.save_document(co["id"], "rag.txt", Path("/tmp/rag.txt"))
+    n = index_text(doc_id, "流动比率为 0.85，资产负债率 75%。客户集中度偏高。")
     assert n >= 1
     result = ask_company("流动比率")
     assert "流动" in result["answer"] or result["citations"]

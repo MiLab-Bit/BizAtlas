@@ -245,10 +245,11 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=15)
     conn.row_factory = sqlite3.Row
     # 并发：WAL 让「读不阻塞写」，busy_timeout 把锁冲突从立即报错改为等待。
-    # 注：foreign_keys 暂不打开——RAG 的 fixture 索引会写「无 documents 行」的合成
-    # chunk，打开后该路径直接 IntegrityError（待补合成文档归属后再开，见清单 P2）。
+    # 一致性：foreign_keys 在 SQLite 里默认关闭，必须逐连接打开；RAG 的案例索引
+    # 现已先登记 documents 行（见 rag/simple.py），可以安全开启。
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 

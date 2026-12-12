@@ -117,6 +117,35 @@ def list_companies(limit: int = 50, org_id: str | None = None) -> list[dict[str,
         conn.close()
 
 
+def get_document(document_id: str, org_id: str | None = None) -> dict[str, Any] | None:
+    org = _org(org_id)
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, company_id, filename, path, status, created_at FROM documents "
+            "WHERE id = ? AND org_id = ?",
+            (document_id, org),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_company_by_name(name: str, org_id: str | None = None) -> dict[str, Any] | None:
+    """按名称取企业（案例样本等固定企业用，避免重复建）。"""
+    org = _org(org_id)
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, name, industry, created_at FROM companies "
+            "WHERE name = ? AND org_id = ? ORDER BY created_at ASC LIMIT 1",
+            (name, org),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
 def save_document(
     company_id: str,
     filename: str,
