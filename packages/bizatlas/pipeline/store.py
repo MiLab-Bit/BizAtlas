@@ -820,7 +820,6 @@ class PipelineStore:
             item["latest_run"] = _decode(last, "request_json") if last else None
             item["checkpoint"] = cp_map.get(key)
             item["quarantine_open"] = q_map.get(key, 0)
-            item["quarantine_open"] = q_map.get(key, 0)
             item["state"] = (
                 "running" if last and last["status"] == "running"
                 else "degraded" if (last and last["status"] != "succeeded") or item["quarantine_open"]
@@ -857,11 +856,17 @@ class PipelineStore:
             }
             # 同一目标键可能被多次运行先后写入（按指标名 upsert，后写覆盖是设计行为）。
             # 只有「本运行是最后一次写它」时才谈得上值对不对，否则算被后续运行取代。
+            # 台账表按运行累积行，这里只取与本运行目标键相关的写入者，避免随历史线性变慢。
             latest_writer: dict[tuple[str, str], str] = {}
             for row in conn.execute(
-                """SELECT target_table,target_key,run_id FROM pipeline_record_targets
-                   WHERE org_id=? ORDER BY created_at, rowid""",
-                (org_id,),
+                """SELECT t.target_table,t.target_key,t.run_id
+                   FROM pipeline_record_targets t
+                   JOIN (SELECT DISTINCT target_table,target_key FROM pipeline_record_targets
+                         WHERE org_id=? AND run_id=?) k
+                     ON k.target_table=t.target_table AND k.target_key=t.target_key
+                   WHERE t.org_id=?
+                   ORDER BY t.created_at, t.rowid""",
+                (org_id, run_id, org_id),
             ):
                 latest_writer[(row["target_table"], row["target_key"])] = row["run_id"]
             expectations: dict[tuple[str, str], list[str]] = {}
@@ -876,16 +881,14 @@ class PipelineStore:
             missing: list[dict[str, str]] = []
             mismatched: list[dict[str, str]] = []
             superseded = 0
+            present = self._present_target_keys(conn, org_id, targets)
             for target in targets:
                 table = target["target_table"]
                 if table not in TARGET_TABLES:
                     missing.append({"table": table, "id": target["target_key"], "reason": "unknown table"})
                     continue
                 expected_counts[table] += 1
-                exists = conn.execute(
-                    f"SELECT 1 FROM {table} WHERE id=? AND org_id=?", (target["target_key"], org_id)
-                ).fetchone()
-                if exists:
+                if target["target_key"] in present.get(table, ()):
                     found_counts[table] += 1
                     if latest_writer.get((table, target["target_key"])) != run_id:
                         superseded += 1
@@ -912,10 +915,39 @@ class PipelineStore:
                 "superseded_targets": superseded,
                 "current_source_record_count": source_records,
                 "run_status": run["status"], "quarantined_count": run["quarantined_count"],
-                "stale_records": run["stale_count"] if "stale_count" in run.keys() else 0,
+                "stale_records": run.get("stale_count", 0),
             }
         finally:
             conn.close()
+
+    @staticmethod
+    def _present_target_keys(
+        conn: sqlite3.Connection, org_id: str, targets: Iterable[sqlite3.Row]
+    ) -> dict[str, set[str]]:
+        """一次查完本运行涉及的业务行，避免每个目标一次 SELECT。
+
+        表名只来自 TARGET_TABLES 白名单，键值全部走参数绑定；IN 列表分块以避开
+        SQLite 变量上限（默认 999）。
+        """
+        by_table: dict[str, set[str]] = {}
+        for target in targets:
+            table = target["target_table"]
+            if table in TARGET_TABLES:
+                by_table.setdefault(table, set()).add(target["target_key"])
+        present: dict[str, set[str]] = {}
+        for table, keys in by_table.items():
+            values = list(keys)
+            found: set[str] = set()
+            for offset in range(0, len(values), 500):
+                chunk = values[offset : offset + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT id FROM {table} WHERE org_id=? AND id IN ({placeholders})",
+                    (org_id, *chunk),
+                ).fetchall()
+                found.update(row["id"] for row in rows)
+            present[table] = found
+        return present
 
     @staticmethod
     def _target_value_drift(

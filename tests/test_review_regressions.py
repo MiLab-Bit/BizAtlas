@@ -196,3 +196,18 @@ def test_range_time_keeps_both_endpoints():
     rows = to_company_events(facts, "远大与新材料股份有限公司")
     assert rows[0]["as_of"] == "2024-03-01"
     assert rows[0]["as_of_end"] == "2026-02-28"
+
+
+def test_verify_batches_target_lookups_beyond_one_chunk(store, tmp_path):
+    """目标数超过单次 IN 分块（500）时，存在性判断不能漏。"""
+    rows = [
+        {"record_id": f"c{i}", "name": f"示例{i:03d}有限公司", "updated_at": "2026-01-01"}
+        for i in range(600)
+    ]
+    run = _sync(store, tmp_path, "company", rows)
+
+    result = store.verify_run(run["id"], ORG)
+    assert result["expected_targets"]["companies"] == 600
+    assert result["verified_targets"]["companies"] == 600
+    assert result["missing_targets"] == []
+    assert result["verified"] is True

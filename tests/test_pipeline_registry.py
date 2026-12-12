@@ -4,7 +4,7 @@ import pytest
 import yaml
 from bizatlas.pipeline.errors import PipelineConflict, UnknownSource
 from bizatlas.pipeline.service import PipelineService
-from bizatlas.pipeline.sources import PipelineRegistry
+from bizatlas.pipeline.sources import PipelineRegistry, SourceSpec
 from bizatlas.pipeline.store import PipelineStore
 
 
@@ -99,3 +99,20 @@ def test_registry_accepts_xml_adapter_and_builds_connector(tmp_path):
     spec = registry.get("registry_xml")
     assert spec.adapter == "xml_file"
     assert isinstance(build_connector(spec, "financial"), XMLFileConnector)
+
+
+def test_every_known_adapter_has_a_connector(tmp_path):
+    """清单与工厂分派必须一一对应，否则又是「配置能过、运行时炸」。"""
+    from bizatlas.pipeline.connectors import build_connector
+    from bizatlas.pipeline.sources import KNOWN_ADAPTERS
+
+    for adapter in KNOWN_ADAPTERS:
+        spec = SourceSpec(
+            id=f"probe_{adapter}",
+            name=adapter,
+            adapter=adapter,
+            datasets={"financial": {}},
+            options={"path": "data.json", "url": "https://example.com/data"},
+            base_dir=tmp_path,
+        )
+        assert build_connector(spec, "financial") is not None
