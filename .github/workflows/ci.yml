@@ -34,32 +34,44 @@ jobs:
           if-no-files-found: error
 
   lint:
-    name: Lint (report-only)
+    name: Lint (ruff)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Python lint (ruff)
+      - name: Install ruff
         run: |
           python -m pip install --upgrade pip
-          pip install ruff
-          ruff check . || true
+          # 与本地锁定同一版本：ruff 默认规则集随版本变化，浮动版本会让
+          # 「本地通过、CI 失败」变成日常
+          pip install "ruff==0.17.7"
+      - name: Python lint
+        run: ruff check .
+
+  web-lint:
+    name: Lint (eslint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 9.15.0
+          # 前端是子目录：默认会在仓库根找 pnpm-lock.yaml，直接 setup 失败，
+          # 导致 lint 从没真正跑过（原 job 标了 report-only，红叉被忽略）
+          package_json_file: apps/web/package.json
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
       - name: Install frontend deps
         working-directory: apps/web
-        run: pnpm install
-      - name: JS/TS lint (eslint)
+        run: pnpm install --frozen-lockfile
+      - name: ESLint
         working-directory: apps/web
-        run: pnpm exec eslint . || true
+        run: pnpm exec eslint .
