@@ -11,12 +11,8 @@ from bizatlas.llm.client import set_llm_scope, set_request_provider
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
-from apps.api.app.main import (
-    BackgroundChatRequest,
-    BackgroundStartRequest,
-    ChatRequest,
-    _sse,
-)
+from apps.api.app.schemas import BackgroundChatRequest, BackgroundStartRequest, ChatRequest
+from apps.api.app.sse import sse_line
 from apps.api.auth_deps import guard
 
 router = APIRouter()
@@ -83,7 +79,7 @@ def chat_stream(
                         fixture_id=req.fixture_id,
                         provider=provider_dict,
                     ):
-                        yield _sse(ev)
+                        yield sse_line(ev)
                 finally:
                     set_request_provider(None)
 
@@ -101,7 +97,7 @@ def chat_stream(
 
         def _gen() -> Any:
             try:
-                yield _sse({"type": "result", "data": result})
+                yield sse_line({"type": "result", "data": result})
             finally:
                 set_request_provider(None)
 

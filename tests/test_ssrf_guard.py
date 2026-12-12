@@ -85,13 +85,13 @@ def test_test_provider_blocks_internal_without_request(monkeypatch):
     """被拦截的地址不得发起任何真实请求。"""
     import httpx
 
-    import apps.api.app.main as main
+    import apps.api.app.provider_probe as probe
 
     def _boom(*args, **kwargs):  # pragma: no cover - 仅在回归时触发
         raise AssertionError("不应发起出站请求")
 
     monkeypatch.setattr(httpx.Client, "post", _boom)
-    res = main._test_provider("sk-x", "http://127.0.0.1:8000", "gpt-4o-mini")
+    res = probe.test_provider("sk-x", "http://127.0.0.1:8000", "gpt-4o-mini")
     assert res["ok"] is False
     assert "不允许访问" in res["error"]
 
@@ -100,7 +100,7 @@ def test_test_provider_does_not_echo_body(monkeypatch):
     """上游返回非 200 时只回显截断后的错误消息，不回显响应体。"""
     import httpx
 
-    import apps.api.app.main as main
+    import apps.api.app.provider_probe as probe
 
     class _Resp:
         status_code = 500
@@ -124,7 +124,7 @@ def test_test_provider_does_not_echo_body(monkeypatch):
             return _Resp()
 
     monkeypatch.setattr(httpx, "Client", _Client)
-    res = main._test_provider("sk-x", "https://93.184.216.34", "gpt-4o-mini")
+    res = probe.test_provider("sk-x", "https://93.184.216.34", "gpt-4o-mini")
     assert res["ok"] is False
     assert "invalid api key" in res["error"]
     assert "INTERNAL-SECRET-BODY" not in res["error"]

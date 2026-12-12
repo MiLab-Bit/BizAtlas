@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from bizatlas.auth.rbac import Action, Principal
 from bizatlas.compliance.statement import load_compliance_statement
+from bizatlas.config import get_settings
 from bizatlas.contracts.models import AnalyzeRequest, Envelope
 from bizatlas.credit.decision import build_credit_decision
 from bizatlas.observability import observe
@@ -9,10 +10,6 @@ from bizatlas.orchestrator.analyze import run_analyze
 from bizatlas.validation.report import load_backtest_report
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-
-from apps.api.app.main import (
-    settings,
-)
 
 
 class CreditDecisionRequest(BaseModel):
@@ -79,7 +76,7 @@ def credit_decision(
             "manual_gate_required": decision["manual_gate"]["required"],
             "llm_used_for_numbers": False,
             "fast_path": bool(req.skip_polish),
-            "mode": settings.bizatlas_mode,
+            "mode": get_settings().bizatlas_mode,
         },
     )
 

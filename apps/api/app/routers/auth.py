@@ -31,7 +31,8 @@ from bizatlas.identity.crypto import PROVIDER_PRESETS
 from bizatlas.tools.permissions import matrix_summary
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from apps.api.app.main import (
+from apps.api.app.provider_probe import preset_base, preset_model, test_provider
+from apps.api.app.schemas import (
     ApiKeyCreateRequest,
     ApiKeyRevokeRequest,
     ApiKeyRotateRequest,
@@ -44,9 +45,6 @@ from apps.api.app.main import (
     RegisterRequest,
     RequestVerificationRequest,
     ResetPasswordRequest,
-    _mp_preset_base,
-    _mp_preset_model,
-    _test_provider,
 )
 from apps.api.auth_deps import get_principal, guard, resolve_principal
 from apps.api.rate_limit import (
@@ -257,10 +255,10 @@ def auth_test_model_provider(
     req: ModelProviderTestRequest, principal: Principal = Depends(get_principal)
 ) -> Envelope[dict]:
     """用用户填写的密钥直连供应商验证可用性（不落库）。"""
-    res = _test_provider(
+    res = test_provider(
         req.apiKey,
-        req.baseUrl or _mp_preset_base(req.provider),
-        req.model or _mp_preset_model(req.provider),
+        req.baseUrl or preset_base(req.provider),
+        req.model or preset_model(req.provider),
     )
     return Envelope(ok=True, data=res, meta={"degraded": False})
 
@@ -274,10 +272,10 @@ def auth_create_model_provider(
     slot = (req.slot or "text").strip()
     if slot not in ("text", "multimodal"):
         raise HTTPException(status_code=400, detail="slot 仅支持 text / multimodal")
-    test = _test_provider(
+    test = test_provider(
         req.apiKey,
-        req.baseUrl or _mp_preset_base(req.provider),
-        req.model or _mp_preset_model(req.provider),
+        req.baseUrl or preset_base(req.provider),
+        req.model or preset_model(req.provider),
     )
     status = "active" if test["ok"] else "error"
     pid = mp_store.create_model_provider(

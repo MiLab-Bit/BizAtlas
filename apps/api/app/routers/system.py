@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 
+from bizatlas.config import get_settings
 from bizatlas.contracts.models import Envelope, HealthData
 from bizatlas.data.db import get_connection
 from bizatlas.data.registry import provider_health_list
@@ -13,17 +14,14 @@ from bizatlas.service.health import liveness, readiness
 from fastapi import APIRouter, Response
 from fastapi.responses import PlainTextResponse
 
-from apps.api.app.main import (
-    app,
-    settings,
-)
+from apps.api.app.meta import API_VERSION
 
 router = APIRouter()
 
 @router.get("/v1/healthz")
 def healthz() -> dict:
     # liveness 探针：不查 DB/外部依赖，供 k8s/systemd 存活检测（公开，见 _PUBLIC_PATHS）。
-    return {"status": "ok", "service": "bizatlas", "version": app.version, "time": time.time()}
+    return {"status": "ok", "service": "bizatlas", "version": API_VERSION, "time": time.time()}
 
 @router.get("/v1/health")
 def health() -> Envelope[HealthData]:
@@ -37,31 +35,31 @@ def health() -> Envelope[HealthData]:
         db_ok = False
 
     data = HealthData(
-        mode=settings.bizatlas_mode,
+        mode=get_settings().bizatlas_mode,
         providers=provider_health_list(),
         db_ok=db_ok,
         rules_loaded=len(load_all_rules()),
         llm_configured=llm_configured(),
-        llm_model=settings.llm_model if llm_configured() else "",
+        llm_model=get_settings().llm_model if llm_configured() else "",
     )
     return Envelope(
         ok=True,
         data=data,
-        meta={"request_id": "health", "mode": settings.bizatlas_mode, "degraded": False},
+        meta={"request_id": "health", "mode": get_settings().bizatlas_mode, "degraded": False},
     )
 
 @router.get("/v1/fixtures")
 def fixtures() -> Envelope[list[str]]:
-    return Envelope(ok=True, data=list_fixtures(), meta={"mode": settings.bizatlas_mode})
+    return Envelope(ok=True, data=list_fixtures(), meta={"mode": get_settings().bizatlas_mode})
 
 @router.get("/v1/health/live")
 def health_live() -> Envelope[dict]:
-    return Envelope(ok=True, data=liveness(), meta={"mode": settings.bizatlas_mode})
+    return Envelope(ok=True, data=liveness(), meta={"mode": get_settings().bizatlas_mode})
 
 @router.get("/v1/health/ready")
 def health_ready() -> Envelope[dict]:
     data = readiness()
-    return Envelope(ok=data["status"] == "ok", data=data, meta={"mode": settings.bizatlas_mode})
+    return Envelope(ok=data["status"] == "ok", data=data, meta={"mode": get_settings().bizatlas_mode})
 
 @router.get("/v1/metrics")
 def metrics(fmt: str = "prometheus") -> Response:

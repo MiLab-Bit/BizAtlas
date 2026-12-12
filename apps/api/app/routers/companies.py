@@ -7,11 +7,8 @@ from bizatlas.ingest.upload import ingest_metrics_file
 from bizatlas.kg.graph import build_guarantee_graph
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
-from apps.api.app.main import (
-    CompanyEventRequest,
-    CreateCompanyRequest,
-    _validate_upload,
-)
+from apps.api.app.schemas import CompanyEventRequest, CreateCompanyRequest
+from apps.api.app.upload_guard import validate_upload
 from apps.api.auth_deps import guard
 
 router = APIRouter()
@@ -77,7 +74,7 @@ async def upload_document(
 ) -> Envelope[dict]:
     if not repo.get_company(company_id):
         raise HTTPException(status_code=404, detail="company not found")
-    content = await _validate_upload(file, request)
+    content = await validate_upload(file, request)
     try:
         result = ingest_metrics_file(company_id, file.filename or "metrics.csv", content)
     except ValueError as exc:

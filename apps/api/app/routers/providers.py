@@ -6,9 +6,7 @@ from bizatlas.data import repo
 from bizatlas.data.providers_akshare import fetch_stock_basic_metrics
 from fastapi import APIRouter, Depends, HTTPException
 
-from apps.api.app.main import (
-    AkshareFetchRequest,
-)
+from apps.api.app.schemas import AkshareFetchRequest
 from apps.api.auth_deps import guard
 
 router = APIRouter()

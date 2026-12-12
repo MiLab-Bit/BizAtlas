@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 from bizatlas.auth.rbac import Action, Principal
+from bizatlas.config import get_settings
 from bizatlas.contracts.models import Envelope
 from bizatlas.rules.nl_compiler import compile_rule_from_nl
 from bizatlas.rules.store import activate_rule, load_all_rules, save_pilot_rule
 from fastapi import APIRouter, Depends, HTTPException
 
-from apps.api.app.main import (
-    NlRuleRequest,
-    settings,
-)
+from apps.api.app.schemas import NlRuleRequest
 from apps.api.auth_deps import guard
 
 router = APIRouter()
@@ -72,7 +70,7 @@ def rules_reload(principal: Principal = Depends(guard(Action.MANAGE_RULES))) -> 
     loaded = load_all_rules()
     return Envelope(
         ok=True,
-        data={"reloaded": len(loaded), "mode": settings.bizatlas_mode},
+        data={"reloaded": len(loaded), "mode": get_settings().bizatlas_mode},
         meta={"degraded": False},
     )
 

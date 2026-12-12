@@ -6,7 +6,7 @@ from bizatlas.data import repo
 from fastapi import APIRouter, Depends, HTTPException
 
 from apps.api.app import engine
-from apps.api.app.main import (
+from apps.api.app.schemas import (
     AdvanceWorkflowRequest,
     ReviewRequest,
     StartWorkflowRequest,
