@@ -326,6 +326,9 @@ _PUBLIC_PATHS = {
 class AuthEnforcementMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         path = request.url.path
+        if request.method == "OPTIONS":
+            # CORS 预检不带令牌：这里放行交给 CORSMiddleware 应答，否则跨域请求全被 401 掐死
+            return await call_next(request)
         if not path.startswith("/v1/") or path in _PUBLIC_PATHS:
             return await call_next(request)
         settings = get_settings()
