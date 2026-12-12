@@ -58,6 +58,7 @@ def test_demo_mode_still_signs_with_dev_key(monkeypatch):
     """演示态允许开发密钥（离线脚本/本地跑通），但会告警。"""
     monkeypatch.setenv("BIZATLAS_AUTH_DISABLED", "true")
     monkeypatch.delenv("BIZATLAS_INTEGRITY_SECRET", raising=False)
+    monkeypatch.setenv("BIZATLAS_ENV", "dev")  # sign() 在 BIZATLAS_ENV=test 下刻意不告警
     get_settings.cache_clear()
     try:
         with pytest.warns(UserWarning):
