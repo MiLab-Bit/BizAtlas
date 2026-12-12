@@ -111,3 +111,26 @@ def test_stream_route_is_not_shadowed():
     assert resp.status_code == 200, resp.text[:200]
     assert resp.headers["content-type"].startswith("text/event-stream")
     assert "event: end" in resp.text
+
+
+async def test_sse_cancel_stops_forwarding():
+    """客户端断开后取消：不再继续转发后续事件（避免无人消费的队列堆积）。"""
+    import threading
+
+    from bizatlas.orchestrator.stream import stream_analysis_pipeline
+
+    cancel = threading.Event()
+
+    async def fake_stream(req):
+        for i in range(50):
+            if i == 3:
+                cancel.set()
+            yield {"type": "stage", "i": i}
+
+    req = AnalyzeRequest(company_id="risky", intent="gen_report")
+    seen = []
+    async for ev in engine._inprocess_events(req, fake_stream, cancel=cancel):
+        seen.append(ev)
+    assert len(seen) <= 5, seen
+    # 真实现仍可用（保持签名兼容）
+    assert callable(stream_analysis_pipeline)
