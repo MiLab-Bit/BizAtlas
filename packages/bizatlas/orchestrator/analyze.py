@@ -52,6 +52,8 @@ def _resolve_inputs(
     if not company:
         raise ValueError(f"company not found: {company_id}")
     metrics = repo.load_metrics(company_id)
+    # 真实企业的事件来自库（失信被执行/破产重整…）；此前这里恒为空，事件规则与 veto 永不生效
+    events = repo.load_events(company_id)
     meta = {
         "id": company["id"],
         "name": company["name"],

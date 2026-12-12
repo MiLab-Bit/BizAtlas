@@ -62,6 +62,15 @@ class CreateCompanyRequest(BaseModel):
     industry: str = ""
 
 
+class CompanyEventRequest(BaseModel):
+    """企业级事件登记（失信被执行 / 破产重整 / 重大诉讼…）。"""
+
+    event: str = Field(min_length=1, max_length=64)
+    value: bool = True
+    source: str = Field(default="", max_length=200)
+    as_of: str | None = None
+
+
 class ReportRequest(BaseModel):
     company_id: str
     template_id: str = "risk_onepager"  # risk_onepager | credit_assessment
