@@ -1,0 +1,33 @@
+[
+  {
+    "id": "dev_alias_control",
+    "origin": "synthetic_manual_case_spec",
+    "phenomenon": "alias_scope",
+    "provenance": {
+      "case_independence": "每篇均为互不相干的虚构单元测试，不得跨文档合并同名企业。",
+      "notice": "虚构企业与虚构事件，仅用于算法诊断；不是真实企业风险记录。"
+    },
+    "publication_date_basis": "fictional case metadata",
+    "published_at": "2024-05-10",
+    "source_type": "company_announcement",
+    "split": "dev",
+    "text": "监管进展公告\n宁川智控股份有限公司（以下简称宁川智控）于2024年5月6日收到通知，监管局决定对宁川智控立案调查。\n发布日期：2024年5月10日",
+    "title": "监管进展公告"
+  },
+  {
+    "document_date": "2024-08-13",
+    "id": "dev_modality_proposed",
+    "origin": "synthetic_manual_case_spec",
+    "phenomenon": "modality_status",
+    "provenance": {
+      "case_independence": "每篇均为互不相干的虚构单元测试，不得跨文档合并同名企业。",
+      "notice": "虚构企业与虚构事件，仅用于算法诊断；不是真实企业风险记录。"
+    },
+    "publication_date_basis": "fictional case metadata",
+    "published_at": "2024-08-16",
+    "source_type": "regulatory_decision",
+    "split": "dev",
+    "text": "行政处罚事先告知书\n2024年8月13日，本局拟对棠溪印务有限公司处罚款8万元，当事人可陈述申辩。\n发布日期：2024年8月16日",
+    "title": "行政处罚事先告知书"
+  }
+]
