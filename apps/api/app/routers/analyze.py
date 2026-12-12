@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import threading
 
 from bizatlas.auth.rbac import Action, Principal
 from bizatlas.contracts.models import AnalyzeRequest, Envelope
@@ -91,6 +93,7 @@ async def analyze_pipeline_stream(
     task: str = "analyze_risk",
     fast: bool = False,
     workflow_id: str | None = None,
+    request: Request = None,
     principal: Principal = Depends(guard(Action.ANALYZE)),
 ):
     """多 Agent 管线实时流（SSE）：逐步推送 Agent 状态/事件，收尾附完整 trace。
@@ -106,17 +109,38 @@ async def analyze_pipeline_stream(
         "Connection": "keep-alive",
     }
 
+    cancel = threading.Event()
+
+    async def watch_disconnect() -> None:
+        """客户端断开（关标签页/断网）后置位取消，别让后台研判白跑到底。"""
+        try:
+            while not cancel.is_set():
+                if request is not None and await request.is_disconnected():
+                    cancel.set()
+                    return
+                await asyncio.sleep(1)
+        except Exception:  # noqa: BLE001 — 监听失败不影响主流程
+            return
+
     async def frames():
-        async for ev in engine.pipeline_sse_payloads(
-            company_id=company_id, task=task, fast=fast, workflow_id=workflow_id
-        ):
-            if isinstance(ev, dict) and ev.get("type") == "error":
-                yield f"event: error\ndata: {json.dumps({'message': ev}, ensure_ascii=False)}\n\n"
-                continue
-            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        watcher = asyncio.create_task(watch_disconnect())
+        try:
+            async for ev in engine.pipeline_sse_payloads(
+                company_id=company_id, task=task, fast=fast, workflow_id=workflow_id,
+                cancel=cancel,
+            ):
+                if cancel.is_set():
+                    break
+                if isinstance(ev, dict) and ev.get("type") == "error":
+                    yield f"event: error\ndata: {json.dumps({'message': ev}, ensure_ascii=False)}\n\n"
+                    continue
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        finally:
+            watcher.cancel()
         yield "event: end\ndata: {}\n\n"
 
     return StreamingResponse(frames(), media_type="text/event-stream", headers=headers)
+
 
 @router.get("/v1/analyze/pipeline/{workflow_id}")
 async def analyze_pipeline_status(

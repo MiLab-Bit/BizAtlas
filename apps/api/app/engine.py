@@ -13,6 +13,7 @@ Temporal 关闭时全部落回进程内实现，行为与拆分前一致。
 
 from __future__ import annotations
 
+import threading
 from typing import Any, AsyncIterator
 
 from bizatlas.config import get_settings
@@ -96,6 +97,7 @@ async def pipeline_sse_payloads(
     task: str,
     fast: bool,
     workflow_id: str | None = None,
+    cancel: "threading.Event | None" = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """SSE 事件源（统一产出 dict，路由只负责套 `data: ` 帧）。
 
@@ -119,12 +121,21 @@ async def pipeline_sse_payloads(
     from bizatlas.orchestrator.stream import stream_analysis_pipeline
 
     req = AnalyzeRequest(company_id=company_id, intent=task, options=options)
-    async for ev in _inprocess_events(req, stream_analysis_pipeline):
+    async for ev in _inprocess_events(req, stream_analysis_pipeline, cancel=cancel):
         yield ev
 
 
-async def _inprocess_events(req: AnalyzeRequest, stream_fn) -> AsyncIterator[dict[str, Any]]:
-    """把同步生成器搬进线程，避免阻塞事件循环；异常统一成 error 事件。"""
+async def _inprocess_events(
+    req: AnalyzeRequest,
+    stream_fn,
+    *,
+    cancel: "threading.Event | None" = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """把同步生成器搬进线程，避免阻塞事件循环；异常统一成 error 事件。
+
+    cancel 被置位（客户端断开）后立刻停止转发并停止入队，避免「没人消费的队列
+    越积越多」——研判线程本身无法强杀，但连接侧的资源必须马上释放。
+    """
     import asyncio
     import contextvars
 
@@ -132,9 +143,14 @@ async def _inprocess_events(req: AnalyzeRequest, stream_fn) -> AsyncIterator[dic
     queue: asyncio.Queue = asyncio.Queue()
     ctx = contextvars.copy_context()
 
+    def _cancelled() -> bool:
+        return cancel is not None and cancel.is_set()
+
     def _run() -> None:
         try:
             for ev in stream_fn(req):
+                if _cancelled():
+                    return
                 loop.call_soon_threadsafe(queue.put_nowait, ev)
         except Exception as exc:  # noqa: BLE001
             import logging
@@ -155,7 +171,7 @@ async def _inprocess_events(req: AnalyzeRequest, stream_fn) -> AsyncIterator[dic
     ctx.run(lambda: loop.run_in_executor(None, _run))
     while True:
         ev = await queue.get()
-        if ev is None:
+        if ev is None or _cancelled():
             return
         yield ev
 
