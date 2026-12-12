@@ -228,6 +228,7 @@ TENANT_TABLES = (
     "pipeline_record_targets",
     "pipeline_checkpoints",
     "pipeline_entities",
+    "pipeline_metric_history",
 )
 
 
@@ -261,6 +262,58 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def _targets_primary_key_needs_run_id(conn: sqlite3.Connection) -> bool:
+    """按真实主键列判断，而不是匹配建表 SQL 文本——列顺序或格式化变化都会让文本判断失效。"""
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipeline_record_targets'"
+    ).fetchone()
+    if not table:
+        return False
+    for index in conn.execute("PRAGMA index_list('pipeline_record_targets')").fetchall():
+        if index["origin"] != "pk":
+            continue
+        columns = [
+            row["name"]
+            for row in conn.execute(f"PRAGMA index_info('{index['name']}')").fetchall()
+        ]
+        return "run_id" not in columns
+    return False
+
+
+_TARGETS_INDEXES = {
+    # 索引名 → 期望列。`CREATE INDEX IF NOT EXISTS` 不会升级已有索引的列，
+    # 旧库会一直留着老定义，所以按真实列比对，不符就重建。
+    "idx_pipeline_targets_run": ("org_id", "run_id", "target_table", "target_key"),
+    "idx_pipeline_targets_key": ("org_id", "target_table", "target_key", "created_at"),
+}
+
+
+def _targets_index_columns(conn: sqlite3.Connection, name: str) -> tuple[str, ...] | None:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (name,)
+    ).fetchone()
+    if not exists:
+        return None
+    return tuple(
+        row["name"] for row in conn.execute(f"PRAGMA index_info('{name}')").fetchall()
+    )
+
+
+def _ensure_targets_indexes(conn: sqlite3.Connection) -> None:
+    """台账索引升级到「能支撑按 (表, 键) 找最后写入者」的形态。
+
+    缺 (org_id, target_table, target_key) 前缀时，核验的 join 会为每个目标键
+    做一次全表扫（50 万行台账 291 秒），补上后同查询 0.01 秒。
+    """
+    for name, columns in _TARGETS_INDEXES.items():
+        if _targets_index_columns(conn, name) == columns:
+            continue
+        conn.execute(f"DROP INDEX IF EXISTS {name}")
+        conn.execute(
+            f"CREATE INDEX {name} ON pipeline_record_targets({', '.join(columns)})"
+        )
 
 
 def init_db(db_path: str | None = None) -> Path:
@@ -301,6 +354,38 @@ def init_db(db_path: str | None = None) -> Path:
                 conn.execute(col_sql)
             except sqlite3.OperationalError:
                 pass
+        # 目标台账主键补 run_id：旧表只按 (record_id,target_table,target_key) 去重，
+        # 后续运行更新同一记录时写入被忽略，target 永远挂在第一次的 run 下，
+        # 新运行核验就拿不到自己写过的行。主键变更只能重建表。
+        if _targets_primary_key_needs_run_id(conn):
+            # 表重建期间关外键：历史库可能留有孤儿 target 行（旧版写入未必开外键），
+            # 照搬数据比重建失败更可取；索引在重建后单独补回。
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.executescript(
+                """
+                ALTER TABLE pipeline_record_targets RENAME TO pipeline_record_targets_legacy;
+                CREATE TABLE pipeline_record_targets (
+                  record_id TEXT NOT NULL,
+                  org_id TEXT NOT NULL,
+                  target_table TEXT NOT NULL,
+                  target_key TEXT NOT NULL,
+                  run_id TEXT NOT NULL,
+                  batch_id TEXT NOT NULL,
+                  created_at TEXT NOT NULL,
+                  PRIMARY KEY(record_id, target_table, target_key, run_id),
+                  FOREIGN KEY(record_id) REFERENCES pipeline_records(id)
+                );
+                INSERT INTO pipeline_record_targets
+                  (record_id, org_id, target_table, target_key, run_id, batch_id, created_at)
+                SELECT record_id, org_id, target_table, target_key, run_id, batch_id, created_at
+                FROM pipeline_record_targets_legacy;
+                DROP TABLE pipeline_record_targets_legacy;
+                CREATE INDEX IF NOT EXISTS idx_pipeline_targets_run
+                  ON pipeline_record_targets(org_id, run_id, target_table, target_key);
+                """
+            )
+            conn.execute("PRAGMA foreign_keys=ON")
+        _ensure_targets_indexes(conn)
         # —— 多租户：业务表补 org_id（存量行落 org-legacy，后续按需转组织）——
         for table in TENANT_TABLES:
             try:

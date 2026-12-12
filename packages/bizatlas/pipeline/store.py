@@ -340,7 +340,9 @@ class PipelineStore:
         company_id: str | None = existing["company_id"] if existing else None
         targets: list[tuple[str, str]] = []
         if not is_stale:
-            company_id, targets = self._materialize(conn, run["org_id"], record, record_id)
+            company_id, targets = self._materialize(
+                conn, run["org_id"], record, record_id, run_id=run["id"]
+            )
             conn.execute(
                 """UPDATE pipeline_records SET company_key=?, company_id=?, observed_at=?, fingerprint=?,
                    payload_json=?, raw_json=?, warnings_json=?, status='active', last_seen_at=?, last_run_id=?
@@ -358,8 +360,9 @@ class PipelineStore:
         )
         for target_table, target_key in targets:
             conn.execute(
-                """INSERT OR IGNORE INTO pipeline_record_targets
-                (record_id,org_id,target_table,target_key,run_id,batch_id,created_at) VALUES (?,?,?,?,?,?,?)""",
+                """INSERT INTO pipeline_record_targets
+                (record_id,org_id,target_table,target_key,run_id,batch_id,created_at) VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT(record_id,target_table,target_key,run_id) DO NOTHING""",
                 (record_id, run["org_id"], target_table, target_key, run["id"], batch["id"], now),
             )
         conn.execute(
@@ -369,6 +372,73 @@ class PipelineStore:
             (now, run["id"], run["org_id"], record.source_id, record.record_type, record.external_key),
         )
         return "stale" if is_stale else ("updated" if existing else "inserted"), company_id, targets
+
+    @staticmethod
+    def _record_metric_history(
+        conn: sqlite3.Connection,
+        org_id: str,
+        metric_id: str,
+        company_id: str,
+        name: str,
+        *,
+        value: Any,
+        unit: Any,
+        period: Any,
+        run_id: str | None,
+        record_id: str,
+    ) -> None:
+        """值或报告期没变就不追加，重复全量同步不该把历史灌成噪声。"""
+        if not run_id:
+            return
+        previous = conn.execute(
+            """SELECT value,as_of FROM pipeline_metric_history WHERE org_id=? AND metric_id=?
+               ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+            (org_id, metric_id),
+        ).fetchone()
+        same_period = (previous["as_of"] or None) == (period or None) if previous else False
+        if previous and same_period:
+            try:
+                if float(previous["value"] or 0) == float(value or 0):
+                    return
+            except (TypeError, ValueError):
+                if str(previous["value"]) == str(value):
+                    return
+        history_id = stable_id(
+            "mh", org_id, metric_id, str(value), str(period), run_id, length=32
+        )
+        conn.execute(
+            """INSERT OR IGNORE INTO pipeline_metric_history
+               (id,org_id,metric_id,company_id,name,value,unit,as_of,run_id,record_id,created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                history_id,
+                org_id,
+                metric_id,
+                company_id,
+                name,
+                value,
+                unit,
+                period,
+                run_id,
+                record_id,
+                utc_now(),
+            ),
+        )
+
+    def metric_history(
+        self, org_id: str, company_id: str, name: str, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """SELECT metric_id,value,unit,as_of,run_id,record_id,created_at
+                   FROM pipeline_metric_history WHERE org_id=? AND company_id=? AND name=?
+                   ORDER BY created_at DESC, rowid DESC LIMIT ?""",
+                (org_id, company_id, name, limit),
+            ).fetchall()
+            return [dict(row) for row in rows]
+        finally:
+            conn.close()
 
     @staticmethod
     def _identity_keys(company: dict[str, Any], source_id: str, record_type: str) -> list[str]:
@@ -453,7 +523,13 @@ class PipelineStore:
         return company_id
 
     def _materialize(
-        self, conn: sqlite3.Connection, org_id: str, record: NormalizedRecord, record_id: str
+        self,
+        conn: sqlite3.Connection,
+        org_id: str,
+        record: NormalizedRecord,
+        record_id: str,
+        *,
+        run_id: str | None = None,
     ) -> tuple[str, list[tuple[str, str]]]:
         company_id = self._ensure_company(conn, org_id, record)
         if record.record_type == "company":
@@ -487,6 +563,18 @@ class PipelineStore:
                         VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                         (metric_id, *values),
                     )
+                self._record_metric_history(
+                    conn,
+                    org_id,
+                    metric_id,
+                    company_id,
+                    name,
+                    value=metric["value"],
+                    unit=metric["unit"],
+                    period=period,
+                    run_id=run_id,
+                    record_id=record_id,
+                )
                 targets.append(("financial_metrics", metric_id))
             return company_id, targets
         if record.record_type == "relation":
@@ -653,18 +741,6 @@ class PipelineStore:
         finally:
             conn.close()
 
-    def resolve_quarantine(self, quarantine_id: str, org_id: str, run_id: str) -> None:
-        conn = self._connect()
-        try:
-            conn.execute(
-                """UPDATE pipeline_quarantine SET status='resolved', resolved_at=?, resolved_run_id=?,
-                   resolution_note='隔离记录重试成功' WHERE id=? AND org_id=? AND status='quarantined'""",
-                (utc_now(), run_id, quarantine_id, org_id),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-
     def list_records(
         self, org_id: str, *, source_id: str | None = None, record_type: str | None = None,
         company_id: str | None = None, limit: int = 100,
@@ -732,7 +808,6 @@ class PipelineStore:
             item["latest_run"] = _decode(last, "request_json") if last else None
             item["checkpoint"] = cp_map.get(key)
             item["quarantine_open"] = q_map.get(key, 0)
-            item["quarantine_open"] = q_map.get(key, 0)
             item["state"] = (
                 "running" if last and last["status"] == "running"
                 else "degraded" if (last and last["status"] != "succeeded") or item["quarantine_open"]
@@ -769,11 +844,20 @@ class PipelineStore:
             }
             # 同一目标键可能被多次运行先后写入（按指标名 upsert，后写覆盖是设计行为）。
             # 只有「本运行是最后一次写它」时才谈得上值对不对，否则算被后续运行取代。
+            # 同一目标键可能被多次运行先后写入（按指标名 upsert，后写覆盖是设计行为）。
+            # 只有「本运行是最后一次写它」时才谈得上值对不对，否则算被后续运行取代。
+            # 只取与本运行目标键相关的写入者，按 created_at 顺序覆盖取得最后一笔——
+            # 这依赖 idx_pipeline_targets_key 按 (表,键,时间) 建索引，否则会退化成逐键全表扫。
             latest_writer: dict[tuple[str, str], str] = {}
             for row in conn.execute(
-                """SELECT target_table,target_key,run_id FROM pipeline_record_targets
-                   WHERE org_id=? ORDER BY created_at, rowid""",
-                (org_id,),
+                """SELECT t.target_table,t.target_key,t.run_id
+                   FROM pipeline_record_targets t
+                   JOIN (SELECT DISTINCT target_table,target_key FROM pipeline_record_targets
+                         WHERE org_id=? AND run_id=?) k
+                     ON k.target_table=t.target_table AND k.target_key=t.target_key
+                   WHERE t.org_id=?
+                   ORDER BY t.created_at, t.rowid""",
+                (org_id, run_id, org_id),
             ):
                 latest_writer[(row["target_table"], row["target_key"])] = row["run_id"]
             expectations: dict[tuple[str, str], list[str]] = {}
@@ -788,16 +872,14 @@ class PipelineStore:
             missing: list[dict[str, str]] = []
             mismatched: list[dict[str, str]] = []
             superseded = 0
+            present = self._present_target_keys(conn, org_id, targets)
             for target in targets:
                 table = target["target_table"]
                 if table not in TARGET_TABLES:
                     missing.append({"table": table, "id": target["target_key"], "reason": "unknown table"})
                     continue
                 expected_counts[table] += 1
-                exists = conn.execute(
-                    f"SELECT 1 FROM {table} WHERE id=? AND org_id=?", (target["target_key"], org_id)
-                ).fetchone()
-                if exists:
+                if target["target_key"] in present.get(table, ()):
                     found_counts[table] += 1
                     if latest_writer.get((table, target["target_key"])) != run_id:
                         superseded += 1
@@ -824,9 +906,39 @@ class PipelineStore:
                 "superseded_targets": superseded,
                 "current_source_record_count": source_records,
                 "run_status": run["status"], "quarantined_count": run["quarantined_count"],
+                "stale_records": run.get("stale_count", 0),
             }
         finally:
             conn.close()
+
+    @staticmethod
+    def _present_target_keys(
+        conn: sqlite3.Connection, org_id: str, targets: Iterable[sqlite3.Row]
+    ) -> dict[str, set[str]]:
+        """一次查完本运行涉及的业务行，避免每个目标一次 SELECT。
+
+        表名只来自 TARGET_TABLES 白名单，键值全部走参数绑定；IN 列表分块以避开
+        SQLite 变量上限（默认 999）。
+        """
+        by_table: dict[str, set[str]] = {}
+        for target in targets:
+            table = target["target_table"]
+            if table in TARGET_TABLES:
+                by_table.setdefault(table, set()).add(target["target_key"])
+        present: dict[str, set[str]] = {}
+        for table, keys in by_table.items():
+            values = list(keys)
+            found: set[str] = set()
+            for offset in range(0, len(values), 500):
+                chunk = values[offset : offset + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT id FROM {table} WHERE org_id=? AND id IN ({placeholders})",
+                    (org_id, *chunk),
+                ).fetchall()
+                found.update(row["id"] for row in rows)
+            present[table] = found
+        return present
 
     @staticmethod
     def _target_value_drift(
@@ -870,9 +982,13 @@ class PipelineStore:
                     candidates.append((float(expected[name]), payload.get("period")))
             if not candidates:
                 return []
+            # 期望报告期存在时，库内报告期为空同样算漂移：被清空的期间不能算「对上了」
             if any(
                 float(value) == actual
-                and (not period or not row["as_of"] or str(row["as_of"])[:10] == str(period)[:10])
+                and (
+                    not period
+                    or (row["as_of"] and str(row["as_of"])[:10] == str(period)[:10])
+                )
                 for value, period in candidates
             ):
                 return []
@@ -885,7 +1001,9 @@ class PipelineStore:
                         "reason": f"值不符：库内 {row['value']} 期望 {expected_value}",
                     }
                 )
-            elif expected_period and row["as_of"] and str(row["as_of"])[:10] != str(expected_period)[:10]:
+            elif expected_period and (
+                not row["as_of"] or str(row["as_of"])[:10] != str(expected_period)[:10]
+            ):
                 drift.append(
                     {
                         "table": table,
@@ -912,11 +1030,11 @@ class PipelineStore:
             ):
                 return []
             source_name, target_name = pairs[-1]
-            if source_name and row["src"] and row["src"] != source_name:
+            if source_name and row["src"] != source_name:
                 drift.append(
                     {"table": table, "id": key, "reason": f"src 不符：库内 {row['src']} 期望 {source_name}"}
                 )
-            if target_name and row["dst"] and row["dst"] != target_name:
+            if target_name and row["dst"] != target_name:
                 drift.append(
                     {
                         "table": table,

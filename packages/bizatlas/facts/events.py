@@ -43,16 +43,22 @@ class RiskFact:
     trigger_text: str
     candidate_id: str
     extractor_version: str
+    # 区间型时间（冻结起止、执行期间）只保留起点会丢掉期间，端点单独留一个字段
+    event_time_end: str | None = None
 
     def as_event_row(self) -> dict[str, Any]:
         """映射成 company_events 的字段语义（不含归属公司，由调用方补）。"""
-        return {
+        row = {
             "event": self.event,
             "value": self.status,
             "as_of": (self.event_time or "")[:10] or None,
             "source": f"fact:{self.source_id}",
             "evidence": self.evidence[0] if self.evidence else "",
         }
+        if self.event_time_end:
+            # 区间事实（如股权冻结期间）保留终点，调用方按需写 as_of_end 或落区间字段
+            row["as_of_end"] = self.event_time_end[:10]
+        return row
 
 
 def _to_fact(document: dict, candidate: dict, version: str) -> RiskFact:
@@ -61,12 +67,21 @@ def _to_fact(document: dict, candidate: dict, version: str) -> RiskFact:
     spans = tuple(tuple(span) for span in fact.get("evidence_spans") or ())
     event_time = fact.get("event_time") or {}
     publication = fact.get("publication_date") or {}
+    raw_time = event_time.get("value")
+    if isinstance(raw_time, dict):
+        time_start = raw_time.get("start")
+        time_end = raw_time.get("end")
+    elif isinstance(raw_time, str):
+        time_start, time_end = raw_time, None
+    else:
+        time_start, time_end = None, None
     return RiskFact(
         source_id=str(fact.get("source_id") or document.get("id") or ""),
         subject=str(fact.get("subject") or ""),
         event=EVENT_LABELS.get(str(fact.get("event_type")), str(fact.get("event_type"))),
         status=str(fact.get("status") or ""),
-        event_time=event_time.get("value") if isinstance(event_time.get("value"), str) else None,
+        event_time=time_start,
+        event_time_end=time_end,
         precision=event_time.get("precision"),
         publication_date=publication.get("value"),
         evidence=tuple(text[slice(*span)] for span in spans),

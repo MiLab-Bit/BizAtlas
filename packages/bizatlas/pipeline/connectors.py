@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any, Iterable, Protocol, cast, runtime_checkable
 from urllib.parse import urljoin, urlsplit
+from xml.etree import ElementTree as ET
 
 import httpx
 
@@ -224,6 +225,23 @@ def _window_bounds(request: PageRequest) -> tuple[datetime | None, datetime | No
     return result[0], result[1]
 
 
+def _record_in_window(
+    record: dict[str, Any],
+    since: datetime | None,
+    until: datetime | None,
+    fields: tuple[str, ...],
+) -> bool:
+    """单条记录是否落在时间窗口内。时间缺失或损坏的交由质量层隔离，不在此丢弃。"""
+    changed_at = _record_datetime(record, fields)
+    if changed_at is None:
+        return True
+    if since is not None and changed_at < since:
+        return False
+    if until is not None and changed_at > until:
+        return False
+    return True
+
+
 def _filter_records(
     records: list[dict[str, Any]],
     request: PageRequest,
@@ -232,19 +250,9 @@ def _filter_records(
     since, until = _window_bounds(request)
     if since is None and until is None:
         return records
-    selected: list[dict[str, Any]] = []
-    for record in records:
-        changed_at = _record_datetime(record, fields)
-        # 时间缺失或损坏的记录交由质量层隔离，不能在此静默丢弃。
-        if changed_at is None:
-            selected.append(record)
-            continue
-        if since is not None and changed_at < since:
-            continue
-        if until is not None and changed_at > until:
-            continue
-        selected.append(record)
-    return selected
+    return [
+        record for record in records if _record_in_window(record, since, until, fields)
+    ]
 
 
 def _options_for(spec: SourceSpec, record_type: str | RecordType) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -375,6 +383,343 @@ class JSONFileConnector(_BaseConnector):
             next_cursor=next_cursor,
             watermark=self._watermark(records),
         )
+
+
+def _xml_local(tag: str) -> str:
+    """去掉命名空间前缀，业务字段名不该被 {@uri} 污染。"""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _xml_value(element: ET.Element) -> Any:
+    children = list(element)
+    text = (element.text or "").strip()
+    if not children:
+        attributes = {_xml_local(key): value for key, value in element.attrib.items()}
+        if not attributes:
+            return text
+        if text:
+            attributes["#text"] = text
+        return attributes
+    node: dict[str, Any] = {_xml_local(key): value for key, value in element.attrib.items()}
+    for child in children:
+        key = _xml_local(child.tag)
+        value = _xml_value(child)
+        if key in node:
+            if not isinstance(node[key], list):
+                node[key] = [node[key]]
+            node[key].append(value)
+        else:
+            node[key] = value
+    return node
+
+
+_XML_ITEM_TAGS = frozenset({"record", "item", "entry", "row"})
+_XML_CONTAINER_TAGS = frozenset({"records", "items", "entries", "rows", "data"})
+
+
+def _xml_unwrap_records(value: Any) -> Any:
+    """<records><record>…</record></records> 这类包裹摊平成列表。
+
+    单条记录时同名子元素不会变成列表，这里统一成「一条也是列表」，结构不随条数变化。
+    容器常带元数据（``<records total="2">``），所以不看「是否只有一个键」；但 ``data``
+    这类键在业务文档里也可能是分节（``<data><company>…``），只有里面确实是记录项时才摊平。
+    """
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, dict):
+        return value
+    for key, inner in value.items():
+        tag = key.lower()
+        if tag in _XML_ITEM_TAGS:
+            if isinstance(inner, list):
+                return inner
+            if isinstance(inner, dict):
+                return [inner]
+        if tag in _XML_CONTAINER_TAGS:
+            if isinstance(inner, list) and all(isinstance(item, dict) for item in inner):
+                return inner
+            if (
+                isinstance(inner, dict)
+                and inner
+                and all(item.lower() in _XML_ITEM_TAGS for item in inner)
+            ):
+                return _xml_unwrap_records(inner)
+    return value
+
+
+_XML_WRAPPER_TAGS = frozenset({"data", "response", "result", "payload", "root", "body"})
+
+
+def _xml_record_layout(path: Path) -> tuple[str, list[str]] | None:
+    """读到第一条记录项就停，返回 (根标签, 记录项之前的祖先链)。
+
+    只为了判断「这份文档能不能顺序读」，不读整份：一条记录都不存在的文档返回 None。
+    """
+    ancestors: list[str] = []
+    root: str | None = None
+    for event, elem in ET.iterparse(str(path), events=("start", "end")):
+        tag = _xml_local(elem.tag).lower()
+        if event == "start":
+            root = tag if root is None else root
+            ancestors.append(tag)
+            continue
+        ancestors.pop()
+        if tag in _XML_ITEM_TAGS and root is not None:
+            return root, list(ancestors)
+    return None
+
+
+def _xml_item_parents_within(path: Path, allowed: frozenset[str]) -> bool:
+    """所有记录项是否都挂在 allowed 容器下。遇到第一个越界父标签就停。"""
+    ancestors: list[str] = []
+    for event, elem in ET.iterparse(str(path), events=("start", "end")):
+        tag = _xml_local(elem.tag).lower()
+        if event == "start":
+            ancestors.append(tag)
+            continue
+        ancestors.pop()
+        if tag not in _XML_ITEM_TAGS or any(
+            name in _XML_ITEM_TAGS for name in ancestors[1:]
+        ):
+            continue
+        parent = ancestors[-1] if ancestors else ""
+        if parent not in allowed:
+            return False
+    return True
+
+
+def _iter_xml_items(path: Path):
+    """逐条产出记录项，产出即从树上摘掉，内存不随条数增长。
+
+    只认「祖先里没有别的记录项」的那种条目，避免把记录内部嵌套的 ``<item>`` 当记录。
+    """
+    root_elem: ET.Element | None = None
+    ancestors: list[str] = []
+    since_clear = 0
+    for event, elem in ET.iterparse(str(path), events=("start", "end")):
+        tag = _xml_local(elem.tag).lower()
+        if event == "start":
+            if root_elem is None:
+                root_elem = elem
+            ancestors.append(tag)
+            continue
+        ancestors.pop()
+        if tag in _XML_ITEM_TAGS and not any(
+            name in _XML_ITEM_TAGS for name in ancestors[1:]
+        ):
+            yield _xml_value(elem)
+            elem.clear()
+            since_clear += 1
+            if since_clear >= 500 and root_elem is not None:
+                # 已产出的条目不必再挂在树上；清根即可让整棵树不随条数增长。
+                root_elem.clear()
+                since_clear = 0
+
+
+def _xml_unwrap_document(mapping: Any) -> Any:
+    """<response><data>…</data></response> 这类外层信封解掉，只留业务内容。
+
+    但「data」本身也可能是记录列表键，所以只有它的值是对象（而非列表）时才当信封。
+    """
+    for _ in range(3):
+        if not isinstance(mapping, dict) or len(mapping) != 1:
+            break
+        key, inner = next(iter(mapping.items()))
+        if key.lower() in _XML_WRAPPER_TAGS and isinstance(inner, dict):
+            mapping = inner
+            continue
+        break
+    return mapping
+
+
+class XMLFileConnector(JSONFileConnector):
+    """XML 快照按 JSON 同构读入：子元素成字段，同名子元素成列表，属性并入字段。
+
+    工商、涉诉、招投标数据常见 XML 交付，标准化环节本来就吃字符串，这里只做结构映射。
+
+    记录型文档顺序流读（``iterparse`` 逐条吐、读完即丢），不再整份进内存：
+    35 MB 快照整份解析峰值要多占 240–455 MB，且首屏要等全量解析完。分页游标是同
+    「过滤后第几条」，同一次运行内复用打开的流，翻页近乎零成本；恢复时重扫到游标。
+    结构不是「记录列表」的文档（多节混排、pages 分块）退回全量解析。
+    """
+
+    #: 回退全量解析时的文件上限。超过就明确报错，而不是静默吃掉内存。
+    FULL_PARSE_LIMIT = 64 * 1024 * 1024
+
+    def __init__(self, spec: SourceSpec, record_type: str | RecordType) -> None:
+        super().__init__(spec, record_type)
+        self._stream: Any = None
+        self._stream_buffer: list[dict[str, Any]] = []
+        self._stream_offset = 0
+        self._stream_done = False
+        self._stream_ok: bool | None = None
+        # 同一页可能被重试（提交失败/游标冲突后重放）。流只能前进，所以把
+        # 上一页原样留一份，请求的偏移与它相同就直接返回，不再推进流。
+        self._last_page: tuple[int, list[dict[str, Any]], str | None, str | None] | None = None
+
+    def _load_root(self) -> Any:
+        path = self._file_path()
+        size = path.stat().st_size if path.exists() else 0
+        if size > self.FULL_PARSE_LIMIT:
+            raise SchemaDriftError(
+                f"XML 数据文件 {size // 1024 // 1024} MB 超出整份解析上限 "
+                f"{self.FULL_PARSE_LIMIT // 1024 // 1024} MB，请转成 JSONL/CSV 分文件交付"
+            )
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError as exc:
+            raise RetryableSourceError(
+                f"XML 数据文件不存在: {path}", detail=str(exc)
+            ) from exc
+        except OSError as exc:
+            raise RetryableSourceError(
+                f"XML 数据文件读取失败: {path}", detail=str(exc)
+            ) from exc
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError as exc:
+            raise SchemaDriftError(f"XML 数据文件无法解析: {path}") from exc
+        mapping = _xml_unwrap_document(_xml_unwrap_records(_xml_value(root)))
+        if isinstance(mapping, dict):
+            # 分节文档 <data><financial><item>…</item></financial></data>：每节内层也摊平
+            for key, value in list(mapping.items()):
+                mapping[key] = _xml_unwrap_records(value)
+        return mapping
+
+    # —— 顺序流读 ——
+
+    def read_page(self, request: PageRequest) -> Page:
+        path = self._file_path()
+        if not path.exists():
+            raise RetryableSourceError(f"XML 数据文件不存在: {path}", detail="missing file")
+        if not self._can_stream(path):
+            return super().read_page(request)
+        limit = _request_limit(request)
+        offset = _decode_cursor(request.cursor, "offset")
+        if self._last_page and self._last_page[0] == offset:
+            _, cached, cached_cursor, cached_watermark = self._last_page
+            return Page(
+                records=list(cached),
+                next_cursor=cached_cursor,
+                watermark=cached_watermark,
+            )
+        if self._stream is None or self._stream_offset != offset:
+            self._restart_stream(path, offset, request)
+        records = self._take(limit, request)
+        # 游标推进到本页末尾：下一页偏移与流位置一致才复用打开的流，
+        # 否则每页都会从头重扫（400 页 × 20 万条）。
+        self._stream_offset = offset + len(records)
+        next_cursor = (
+            _encode_cursor("offset", offset + len(records))
+            if records and (self._stream_buffer or not self._stream_done)
+            else None
+        )
+        watermark = self._watermark(records)
+        self._last_page = (offset, list(records), next_cursor, watermark)
+        return Page(records=records, next_cursor=next_cursor, watermark=watermark)
+
+    def _can_stream(self, path: Path) -> bool:
+        if self._stream_ok is not None:
+            return self._stream_ok
+        try:
+            layout = _xml_record_layout(path)
+            if layout is None:
+                self._stream_ok = False
+                return False
+            root, ancestors = layout
+            middle = [
+                name
+                for name in ancestors
+                if name != root and name not in _XML_WRAPPER_TAGS
+            ]
+            if not middle:
+                # 记录项直接挂在根或根下的容器元素（<records><record>）：就是记录列表。
+                self._stream_ok = True
+            elif len(middle) == 1 and middle[0] == self.record_type.lower():
+                # 单节文档（<data><financial><item>）：要确认没有并列的其它节，
+                # 否则顺序读会把别的记录类型混进来。
+                allowed = _XML_CONTAINER_TAGS | {self.record_type.lower()}
+                self._stream_ok = _xml_item_parents_within(path, allowed)
+            else:
+                self._stream_ok = False
+        except ET.ParseError as exc:
+            raise SchemaDriftError(f"XML 数据文件无法解析: {path}") from exc
+        return self._stream_ok
+
+    def _restart_stream(self, path: Path, offset: int, request: PageRequest) -> None:
+        self._close_stream()
+        iterator = _iter_xml_items(path)
+        since, until = _window_bounds(request)
+        fields = self._updated_fields
+        skipped = 0
+        try:
+            while skipped < offset:
+                record = next(iterator, _MISSING)
+                if record is _MISSING:
+                    self._stream_done = True
+                    break
+                if _record_in_window(record, since, until, fields):
+                    skipped += 1
+        except ET.ParseError as exc:
+            raise SchemaDriftError(f"XML 数据文件无法解析: {path}") from exc
+        self._stream = iterator
+        self._stream_offset = offset
+        self._stream_buffer = []
+        if self._stream_done:
+            self._stream = None
+
+    def _take(self, limit: int, request: PageRequest) -> list[dict[str, Any]]:
+        since, until = _window_bounds(request)
+        fields = self._updated_fields
+        records = self._stream_buffer[:limit]
+        del self._stream_buffer[: len(records)]
+        while len(records) < limit and not self._stream_done:
+            if self._stream is None:
+                self._stream_done = True
+                break
+            try:
+                record = next(self._stream, _MISSING)
+            except ET.ParseError as exc:
+                self._close_stream()
+                raise SchemaDriftError(f"XML 数据文件无法解析: {self._file_path()}") from exc
+            if record is _MISSING:
+                self._stream_done = True
+                self._stream = None
+                break
+            if _record_in_window(record, since, until, fields):
+                records.append(record)
+        if not self._stream_done:
+            self._prefetch(request)
+        return records
+
+    def _prefetch(self, request: PageRequest) -> None:
+        """多备一条：判断「还有没有下一页」时不推进游标，下一页直接从这里取。"""
+        if self._stream_buffer or self._stream_done:
+            return
+        since, until = _window_bounds(request)
+        fields = self._updated_fields
+        while True:
+            try:
+                record = next(self._stream, _MISSING)
+            except ET.ParseError as exc:
+                self._close_stream()
+                raise SchemaDriftError(f"XML 数据文件无法解析: {self._file_path()}") from exc
+            if record is _MISSING:
+                self._stream_done = True
+                self._stream = None
+                return
+            if _record_in_window(record, since, until, fields):
+                self._stream_buffer.append(record)
+                return
+
+    def _close_stream(self) -> None:
+        close = getattr(self._stream, "close", None)
+        if callable(close):
+            close()
+        self._stream = None
+        self._stream_buffer = []
+        self._stream_done = False
+        self._stream_offset = 0
 
 
 class CSVFileConnector(_BaseConnector):
@@ -706,6 +1051,8 @@ def build_connector(
         return JSONFileConnector(spec, record_type)
     if spec.adapter == "csv_file":
         return CSVFileConnector(spec, record_type)
+    if spec.adapter == "xml_file":
+        return XMLFileConnector(spec, record_type)
     if spec.adapter == "http_json":
         return HTTPJSONConnector(spec, record_type, transport=transport)
     raise SourceError(f"未知数据源 adapter: {spec.adapter!r}")
@@ -716,6 +1063,7 @@ __all__ = [
     "HTTPJSONConnector",
     "JSONFileConnector",
     "SourceConnector",
+    "XMLFileConnector",
     "build_connector",
     "parse_timestamp",
     "records_watermark",

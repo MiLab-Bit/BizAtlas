@@ -148,11 +148,15 @@ CREATE TABLE IF NOT EXISTS pipeline_record_targets (
   run_id TEXT NOT NULL,
   batch_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  PRIMARY KEY(record_id, target_table, target_key),
+  PRIMARY KEY(record_id, target_table, target_key, run_id),
   FOREIGN KEY(record_id) REFERENCES pipeline_records(id)
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_targets_run
-  ON pipeline_record_targets(org_id, run_id, target_table);
+  ON pipeline_record_targets(org_id, run_id, target_table, target_key);
+-- 核验要问「这个目标最后一次是谁写的」：按 (表, 键) 找历史必须走索引，
+-- 否则每个目标键退化成一次全表扫（50 万行台账 291s）。
+CREATE INDEX IF NOT EXISTS idx_pipeline_targets_key
+  ON pipeline_record_targets(org_id, target_table, target_key, created_at);
 
 CREATE TABLE IF NOT EXISTS pipeline_checkpoints (
   org_id TEXT NOT NULL,
@@ -182,4 +186,24 @@ CREATE TABLE IF NOT EXISTS pipeline_entities (
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_entities_company
   ON pipeline_entities(org_id, company_id);
+
+-- 指标按「企业 + 指标名」覆盖写入，前一个值否则永久消失：留一份带运行归属的版本，
+-- 才能回答「上一版是多少、哪次运行改的」。只在值或报告期真的变化时追加。
+CREATE TABLE IF NOT EXISTS pipeline_metric_history (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  metric_id TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  value REAL,
+  unit TEXT,
+  as_of TEXT,
+  run_id TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pipeline_metric_history_metric
+  ON pipeline_metric_history(org_id, metric_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pipeline_metric_history_company
+  ON pipeline_metric_history(org_id, company_id, name, created_at DESC);
 """

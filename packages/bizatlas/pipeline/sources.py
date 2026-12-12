@@ -10,6 +10,9 @@ from bizatlas.config import get_settings
 from bizatlas.pipeline.errors import UnknownSource
 from bizatlas.pipeline.models import RecordType
 
+# 配置校验与连接器工厂共用这一份清单，避免「文档支持、加载即拒」这类漂移。
+KNOWN_ADAPTERS = ("json_file", "csv_file", "xml_file", "http_json")
+
 
 @dataclass(frozen=True)
 class SourceSpec:
@@ -63,7 +66,7 @@ class PipelineRegistry:
                 RecordType(kind)
                 datasets[kind] = {"path": value} if isinstance(value, str) else dict(value or {})
             adapter = str(item.get("adapter") or "").strip()
-            if adapter not in {"json_file", "csv_file", "http_json"}:
+            if adapter not in KNOWN_ADAPTERS:
                 raise ValueError(f"数据源 {item['id']} 使用未知 adapter: {adapter!r}")
             known = {
                 "id", "name", "adapter", "enabled", "datasets", "batch_size",
