@@ -153,8 +153,9 @@ def replace_metrics(
             mid = f"m-{uuid.uuid4().hex[:12]}"
             conn.execute(
                 "INSERT INTO financial_metrics "
-                "(id, company_id, org_id, name, value, unit, tier, as_of, source_json, evidence_refs) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(id, company_id, org_id, name, value, unit, tier, as_of, source_json, "
+                "evidence_refs, confidence) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     mid,
                     company_id,
@@ -166,6 +167,7 @@ def replace_metrics(
                     m.as_of.isoformat() if m.as_of else None,
                     m.source.model_dump_json() if m.source else "{}",
                     json.dumps(m.evidence_refs or [], ensure_ascii=False),
+                    m.confidence,
                 ),
             )
         conn.commit()
@@ -181,7 +183,7 @@ def load_metrics(company_id: str, org_id: str | None = None) -> list[MetricValue
     conn = get_connection()
     try:
         rows = conn.execute(
-            "SELECT name, value, unit, tier, as_of, source_json, evidence_refs "
+            "SELECT name, value, unit, tier, as_of, source_json, evidence_refs, confidence "
             "FROM financial_metrics WHERE company_id = ? AND org_id = ?",
             (company_id, org),
         ).fetchall()
@@ -201,7 +203,8 @@ def load_metrics(company_id: str, org_id: str | None = None) -> list[MetricValue
                 tier=DataTier(r["tier"] or "L1"),
                 source=source,
                 evidence_refs=ev_refs,
-                confidence=0.95,
+                # 迁移前的存量行没有可信度记录：给 0.6（未知中等），不冒充 0.95
+                confidence=0.6 if r["confidence"] is None else float(r["confidence"]),
             )
         )
     return out
