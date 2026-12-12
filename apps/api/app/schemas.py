@@ -23,6 +23,20 @@ class SyncMetricsRequest(BaseModel):
     stock_code: str = Field(default="", max_length=16)
 
 
+class PipelineSyncRequest(BaseModel):
+    """触发一次多源接入管道同步；参数留空则该次同步覆盖全部启用源。"""
+
+    source_id: str | None = Field(default=None, max_length=80)
+    record_type: Literal["company", "financial", "operation", "relation"] | None = None
+    mode: Literal["full", "incremental", "range"] = "incremental"
+    start: str | None = Field(default=None, max_length=64)
+    end: str | None = Field(default=None, max_length=64)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=160)
+    batch_size: int | None = Field(default=None, ge=1, le=1000)
+    max_attempts: int | None = Field(default=None, ge=1, le=10)
+    resume_run_id: str | None = Field(default=None, max_length=80)
+
+
 class CompanyEventRequest(BaseModel):
     """企业级事件登记（失信被执行 / 破产重整 / 重大诉讼…）。"""
 

@@ -1,0 +1,7 @@
+row_id,uscc,enterprise_name,stock_code,report_date,report_type,metric_code,metric_value,value_unit,change_time
+beta-fin-a-debt,91310115MA1K4X2A1B,星桥智能制造股份有限公司,600001,2025-12-31,annual,debt_ratio,43.5,%,2026-04-02T09:00:00Z
+beta-fin-a-current,91310115MA1K4X2A1B,星桥智能制造股份有限公司,600001,2025-12-31,annual,current_ratio,1.91,ratio,2026-04-02T09:00:00Z
+beta-fin-a-revenue,91310115MA1K4X2A1B,星桥智能制造股份有限公司,600001,2025-12-31,annual,revenue,26000,万元,2026-04-02T09:00:00Z
+beta-fin-a-roe,91310115MA1K4X2A1B,星桥智能制造股份有限公司,600001,2025-12-31,annual,roe,13.2,%,2026-04-02T09:00:00Z
+beta-fin-b-debt,91320594MA20C8D6E2,蓝湾供应链有限公司,,2025-12-31,annual,debt_ratio,68,%,2026-04-02T10:00:00Z
+beta-fin-b-current,91320594MA20C8D6E2,蓝湾供应链有限公司,,2025-12-31,annual,current_ratio,0.92,ratio,2026-04-02T10:00:00Z

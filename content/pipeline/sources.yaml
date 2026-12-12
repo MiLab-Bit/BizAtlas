@@ -1,0 +1,39 @@
+version: 1
+# 离线可复现样例。真实 HTTP 源配置见 docs/DATA_PIPELINE.md。
+sources:
+  - id: demo_alpha
+    name: Alpha 工商/财务 JSON 分页样例
+    adapter: json_file
+    enabled: true
+    path: alpha.json
+    batch_size: 2
+    max_attempts: 2
+    backoff_seconds: 0
+    datasets:
+      company: {}
+      financial: {}
+      operation: {}
+      relation: {}
+
+  - id: demo_beta
+    name: Beta 经营/财务 CSV 异构样例
+    adapter: csv_file
+    enabled: true
+    batch_size: 2
+    max_attempts: 2
+    backoff_seconds: 0
+    datasets:
+      financial: beta_financial.csv
+      operation: beta_operation.csv
+      relation: beta_relation.csv
+
+  # 默认不执行；故障演练/测试可复制配置后开启，path 故意不存在。
+  - id: demo_outage
+    name: 数据源不可用演练（默认停用）
+    adapter: json_file
+    enabled: false
+    path: missing.json
+    max_attempts: 2
+    backoff_seconds: 0
+    datasets:
+      company: {}
