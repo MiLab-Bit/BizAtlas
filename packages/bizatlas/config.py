@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # —— 出站安全（SSRF 防护）——
+    # 默认禁止服务端访问内网 / 本机 / 云元数据地址（用户填写的模型 baseUrl 也受此约束）。
+    # 仅完全自托管、且内网模型服务确有必要时才打开；打开后防护失效。
+    bizatlas_allow_private_outbound: bool = False
+
     # —— 阶段 3：企业化部署鉴权 ——
     # bizatlas_auth_disabled 默认 True：保持旧演示/前端无感（等价 ADMIN 放行）。
     # 生产部署：设 bizatlas_auth_disabled=false 并提供 bizatlas_auth_secret，
