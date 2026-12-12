@@ -471,3 +471,45 @@ def list_workflows(limit: int = 30, org_id: str | None = None) -> list[dict[str,
     finally:
         conn.close()
 
+
+
+def save_event(
+    company_id: str,
+    event: str,
+    value: bool | int = 1,
+    source: str = "",
+    as_of: str | None = None,
+    org_id: str | None = None,
+) -> str:
+    """登记企业级事件（同一 company+event 覆盖写，保留最新来源）。"""
+    org = _org(org_id)
+    eid = f"ev-{uuid.uuid4().hex[:12]}"
+    conn = get_connection()
+    try:
+        conn.execute(
+            "DELETE FROM company_events WHERE company_id = ? AND event = ? AND org_id = ?",
+            (company_id, event, org),
+        )
+        conn.execute(
+            "INSERT INTO company_events (id, company_id, event, value, source, as_of, org_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (eid, company_id, event, 1 if value else 0, source, as_of, org),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return eid
+
+
+def load_events(company_id: str, org_id: str | None = None) -> dict[str, bool]:
+    """读取企业事件为 {event: bool}，供规则引擎与 veto 判定。"""
+    org = _org(org_id)
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT event, value FROM company_events WHERE company_id = ? AND org_id = ?",
+            (company_id, org),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {str(r["event"]): bool(r["value"]) for r in rows}

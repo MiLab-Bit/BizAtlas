@@ -24,6 +24,18 @@ CREATE TABLE IF NOT EXISTS documents (
   FOREIGN KEY(company_id) REFERENCES companies(id)
 );
 
+-- 企业级事件（失信被执行、破产重整、诉讼、股权冻结…）。
+-- 事件类规则与 veto 依赖它；此前真实企业路径 events 恒空，等于这些规则永不触发。
+CREATE TABLE IF NOT EXISTS company_events (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  value INTEGER DEFAULT 1,
+  source TEXT,
+  as_of TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS document_chunks (
   id TEXT PRIMARY KEY,
   document_id TEXT NOT NULL,
@@ -205,6 +217,7 @@ TENANT_TABLES = (
     "workflows",
     "evidence",
     "feedback_events",
+    "company_events",
 )
 
 

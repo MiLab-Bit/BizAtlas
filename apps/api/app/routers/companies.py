@@ -8,6 +8,7 @@ from bizatlas.kg.graph import build_guarantee_graph
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
 from apps.api.app.main import (
+    CompanyEventRequest,
     CreateCompanyRequest,
     _validate_upload,
 )
@@ -39,6 +40,33 @@ def get_company(
         ok=True,
         data={**company, "metrics_count": len(metrics), "metrics": [m.model_dump(mode="json") for m in metrics]},
     )
+
+@router.get("/v1/companies/{company_id}/events")
+def get_company_events(
+    company_id: str, principal: Principal = Depends(guard(Action.ANALYZE))
+) -> Envelope[dict]:
+    if not repo.get_company(company_id):
+        raise HTTPException(status_code=404, detail="company not found")
+    return Envelope(ok=True, data=repo.load_events(company_id))
+
+
+@router.post("/v1/companies/{company_id}/events")
+def upsert_company_event(
+    company_id: str,
+    req: CompanyEventRequest,
+    principal: Principal = Depends(guard(Action.DATA_WRITE)),
+) -> Envelope[dict]:
+    if not repo.get_company(company_id):
+        raise HTTPException(status_code=404, detail="company not found")
+    repo.save_event(
+        company_id,
+        req.event,
+        value=req.value,
+        source=req.source,
+        as_of=req.as_of,
+    )
+    return Envelope(ok=True, data=repo.load_events(company_id))
+
 
 @router.post("/v1/companies/{company_id}/documents")
 async def upload_document(

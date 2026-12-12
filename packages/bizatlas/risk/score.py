@@ -28,6 +28,26 @@ DIMENSION_WEIGHTS = {
 
 SEVERITY_SCORE = {"高": 25.0, "中": 12.0, "低": 5.0}
 
+# 资料完整度按「核心指标权重」核算，而不是「条数 / 8」：
+# 旧口径下随便填 8 个无关指标也能拿满分，把「数据齐不齐」变成「凑没凑够 8 条」。
+CORE_METRIC_WEIGHTS: dict[str, float] = {
+    "资产负债率": 0.18,
+    "流动比率": 0.15,
+    "速动比率": 0.10,
+    "利息保障倍数": 0.15,
+    "经营现金流/净利润": 0.12,
+    "ROE": 0.10,
+    "对外担保比例": 0.10,
+    "股权质押率": 0.10,
+}
+
+
+def completeness_of(metrics: list[MetricValue]) -> float:
+    """按核心指标权重算完整度（0..1）。有值才算，占位空值不算。"""
+    present = {m.name for m in metrics if m.value is not None}
+    total = sum(w for name, w in CORE_METRIC_WEIGHTS.items() if name in present)
+    return round(min(1.0, total), 2)
+
 # 连续亏损代理预警：纯财务加权很难摸到 ORANGE（财务维上限仅 30 分），
 # 对「连续 2 年扣非/净利为负」追加固定加分（非地板），并在评分快照中披露口径。
 EARLY_WARNING_BOOST = 18.0
@@ -111,7 +131,7 @@ def score_risk(
         total += dim_score * weight
 
     total = min(100.0, round(total, 2))
-    completeness = round(min(1.0, len(metrics) / 8), 2)
+    completeness = completeness_of(metrics)
 
     early_warning, early_basis = _detect_consecutive_loss(metrics, events, hits)
     early_warning_applied = False
