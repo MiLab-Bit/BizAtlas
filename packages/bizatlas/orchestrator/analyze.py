@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -195,7 +196,9 @@ def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     )
 
     return {
-        "task_id": f"local-{company_id}",
+        # 每次运行唯一：以前是 local-<company_id>，同一企业重跑会撞同一个 id，
+        # 前端/审计无法区分是哪一次研判。
+        "task_id": f"local-{company_id}-{uuid.uuid4().hex[:8]}",
         "status": "succeeded",
         "summary": {
             "headline": headline,
