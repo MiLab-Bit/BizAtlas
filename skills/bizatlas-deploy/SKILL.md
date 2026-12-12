@@ -104,7 +104,7 @@ cp -a /root/web-backup-<ts>/. /www/wwwroot/sy-realm.ltd/bizatlas/
    写 `from .xxx import yyy`。这类 bug 只在对应代码分支首次执行时才暴露。
 2. **不要用仓库里的 `web-dist` 覆盖线上前端**。仓库 `web-dist` 只有 32 个 assets 而
    `index.html` 引用 94 个（残缺旧构建）；线上是 103 个 assets、引用零缺失的**更新**构建。
-   覆盖 = 白屏。要更新前端就从源码在服务器上 `npm install && npm run build`。
+   覆盖 = 白屏。要更新前端就从源码在服务器上 `pnpm install --frozen-lockfile && pnpm build`（仓库用 pnpm，npm 锁文件已删除）。
 3. **Workflow 代码有确定性约束**：不能 `datetime.now()` / `random` / `Path.resolve()` / 直接 IO，
    全部下沉到 Activity；否则 Worker 启动即 `Failed validating workflow`，需为域模块配沙箱 passthrough。
 4. **Activity 超时必须传 `timedelta`**，传 int 会 `TypeError: Fail to convert to Duration`。
