@@ -31,6 +31,52 @@ def load_rules(rules_dir: str | Path | None = None) -> list[dict[str, Any]]:
     return rules
 
 
+def rule_fingerprint(rule: dict[str, Any]) -> str:
+    """规则业务指纹：同一「指标+比较符+阈值」只应存在一条，名字/措辞/来源都不算差异。
+
+    历史问题：NL 编译器用 hash(str) 生成 id（每进程随机），同一句话每存一次就是一条
+    新规则，商誉占比 > 0.25 在库里堆了三条，把权威规则挤出 Top5。
+    """
+    cond = rule.get("condition") or {}
+    ctype = str(cond.get("type", "threshold"))
+    if ctype == "threshold":
+        try:
+            value = f"{_as_number(cond.get('value')):g}"
+        except ValueError:
+            value = str(cond.get("value"))
+        metric = str(cond.get("metric", "")).strip()
+        return f"threshold|{metric}|{cond.get('op')}|{value}"
+    if ctype == "event":
+        return f"event|{cond.get('event')}"
+    if ctype == "composite":
+        parts = sorted(rule_fingerprint({"condition": p}) for p in (cond.get("all") or []))
+        return "composite|" + "&".join(parts)
+    return "raw|" + str(sorted(cond.items()))
+
+
+# 同一指纹的多条规则里保留谁：显式停用优先级最高（停用即压制同款），
+# 其次是已确认计分的 active，最后才是 pilot。
+_STATUS_PRIORITY = {"disabled": 0, "active": 1, "pilot": 2}
+
+
+def dedupe_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按业务指纹去重，保留状态最权威的一条，并维持首次出现的位置。"""
+    best: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for rule in rules:
+        fp = rule_fingerprint(rule)
+        current = best.get(fp)
+        if current is None:
+            best[fp] = rule
+            order.append(fp)
+            continue
+        rank = _STATUS_PRIORITY.get(str(rule.get("status", "active")), 1)
+        cur_rank = _STATUS_PRIORITY.get(str(current.get("status", "active")), 1)
+        if rank < cur_rank:
+            best[fp] = rule
+    return [best[fp] for fp in order]
+
+
 def _get_metric(metrics: dict[str, MetricValue], name: str) -> MetricValue | None:
     if name in metrics:
         return metrics[name]
@@ -128,18 +174,18 @@ class RuleEngine:
         self.load_error: str | None = None
         self.invalid_rules: list[dict[str, str]] = []
         if rules is not None:
-            self.rules = rules
+            self.rules = dedupe_rules(rules)
         else:
             try:
                 from bizatlas.rules.store import load_all_rules
 
-                self.rules = load_all_rules()
+                self.rules = dedupe_rules(load_all_rules())
             except Exception as exc:  # noqa: BLE001
                 # DB 读失败不能当「没有自定义规则」：文件规则照用，但状态标成降级并留痕
                 self.degraded = True
                 self.load_error = f"{type(exc).__name__}: {exc}"
                 logger.warning("规则库读取失败，降级为文件规则：%s", self.load_error)
-                self.rules = load_rules()
+                self.rules = dedupe_rules(load_rules())
 
     def match(
         self,

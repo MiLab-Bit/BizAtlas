@@ -68,8 +68,10 @@ def test_db_failure_degrades_but_keeps_file_rules(monkeypatch):
     engine = RuleEngine()
     assert engine.degraded is True
     assert "database is locked" in (engine.load_error or "")
-    # 文件规则仍然可用：至少不该变成空规则集而无任何标记
-    assert engine.rules == load_rules()
+    # 文件规则仍然可用：至少不该变成空规则集而无任何标记（引擎会按指纹去重）
+    from bizatlas.rules.engine import dedupe_rules
+
+    assert engine.rules == dedupe_rules(load_rules())
     diag = engine.diagnostics()
     assert diag["degraded"] is True and diag["load_error"]
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -53,7 +54,11 @@ def _finalize_rule(
     message: str | None = None,
     explain: str | None = None,
 ) -> dict[str, Any]:
-    rule_id = f"P{abs(hash(raw + metric + op + str(value))) % 10_000_000:07d}"
+    # 必须确定性：Python 的 hash(str) 每进程随机化（PYTHONHASHSEED），同一句描述
+    # 会算出不同 id，save_pilot_rule 便按 id 去重失败，规则越存越多。
+    rule_id = "P" + hashlib.sha256(
+        f"{metric}|{op}|{value:g}".encode("utf-8")
+    ).hexdigest()[:7].upper()
     display = f"{value:.0%}" if 0 < abs(value) <= 1 and metric not in {
         "流动比率",
         "速动比率",
@@ -73,6 +78,7 @@ def _finalize_rule(
             "op": op,
             "value": value,
         },
+        "fingerprint": f"threshold|{metric}|{op}|{value:g}",
         "message": (message or "").strip() or raw,
         "explain": (explain or "").strip()
         or f"当「{metric}」满足 {op} {display} 时触发（pilot，确认后计分）。",

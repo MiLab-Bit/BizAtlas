@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from datetime import UTC, datetime
+from typing import Any
 
 from bizatlas.contracts.models import (
     DimensionScore,
@@ -40,6 +41,28 @@ CORE_METRIC_WEIGHTS: dict[str, float] = {
     "对外担保比例": 0.10,
     "股权质押率": 0.10,
 }
+
+
+def _hit_field(hit: Any, name: str, default: Any = None) -> Any:
+    """命中项可能是 RuleHit，也可能是已序列化的 dict（报告组装阶段）。"""
+    if isinstance(hit, dict):
+        return hit.get(name, default)
+    return getattr(hit, name, default)
+
+
+def rank_hits(hits: list[Any]) -> list[Any]:
+    """排序口径：已确认（计分）规则优先，其次按严重度。
+
+    pilot 规则未参与打分，若与 active 规则按严重度混排，试点规则会把真正
+    驱动结论的规则挤出 Top5 与 headline（线上真实发生过）。
+    """
+    return sorted(
+        hits,
+        key=lambda h: (
+            -int(bool(_hit_field(h, "contribute_to_score", False))),
+            -SEVERITY_SCORE.get(str(_hit_field(h, "severity", "")), 0),
+        ),
+    )
 
 
 def completeness_of(metrics: list[MetricValue]) -> float:
@@ -146,7 +169,7 @@ def score_risk(
     if not veto_reason and completeness < 0.5:
         grade = RiskGrade.UNRATED
 
-    top = sorted(hits, key=lambda h: SEVERITY_SCORE.get(h.severity, 0), reverse=True)
+    top = rank_hits(hits)
     if veto_reason:
         headline = f"重大风险——{veto_reason}"
     elif early_warning_applied:

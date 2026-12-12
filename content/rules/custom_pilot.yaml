@@ -27,35 +27,3 @@ rules:
   message: 如果商誉占比超 25% 就预警
   source: nl_compiler
   version: pilot
-- id: P8833133
-  name: 商誉占比超阈值预警
-  dimension: 财务
-  severity: 高
-  status: pilot
-  contribute_to_score: false
-  condition:
-    type: threshold
-    metric: 商誉占比
-    op: '>'
-    value: 0.25
-  message: 商誉占比超过25%，存在减值风险
-  explain: 当商誉占总资产比例超过25%时，表明企业并购形成的无形资产占比过高，一旦整合不力或市场变化，可能引发大额减值，影响财务健康
-  source: nl_compiler_llm
-  version: pilot
-  nl_text: 如果商誉占比超 25% 就预警
-- id: P4186891
-  name: 离线编译：商誉占比
-  dimension: 财务
-  severity: 中
-  status: pilot
-  contribute_to_score: false
-  condition:
-    type: threshold
-    metric: 商誉占比
-    op: '>'
-    value: 0.25
-  message: 如果商誉占比超 25% 就预警
-  explain: 当「商誉占比」满足 > 25% 时触发（pilot，确认后计分）。
-  source: nl_compiler_offline
-  version: pilot
-  nl_text: 如果商誉占比超 25% 就预警
