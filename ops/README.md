@@ -33,9 +33,20 @@ SystemMaxUse=200M
 SystemMaxFileSize=50M
 ```
 
-## 已知的下一步（未做，需拍板）
+## 已清理的镜像残留
 
-- `/var/lib/docker` 仍有约 1.3G 可回收镜像（`golang:1.25` 1.26G、`postgres:16` 642M、
-  `osrm-backend` 等），但可能属于其他项目、删了要重新 pull，未擅自动手。
-  需要时：`docker image prune -a`（会删所有无容器引用的镜像）。
+`docker system df` 曾报 1.32G 可回收，逐项核对后只有一个是真的孤儿：
+
+- `golang:1.25`（1.26G，2026-09 拉的）——`/opt/quantlab` 早期 M26 实验镜像的
+  多阶段 builder 阶段，Dockerfile 后来改过，全仓库已无任何 `FROM golang`、
+  也没有容器引用。已 `docker rmi` 删除。
+- `python:3.12.16-alpine3.24`（74.8M）是 quantlab 当前的构建基线（`FROM` 里用
+  sha256 钉死），保留，不作为可回收项。
+- 其余 5 个（`osrm-backend`、`postgres:17-alpine`、temporal 三件套）都有运行中的
+  容器，属在用状态。
+
+删除后 `/` 从 30G/80%（剩 7.6G）到 29G/77%（剩 8.7G）。
+
+## 剩余的根治项
+
 - 真正扩盘仍是根治手段；当前把日常增长从 ~225M/天压到 <80M/天。
