@@ -9,6 +9,7 @@ import yaml
 from bizatlas.config import get_settings
 from bizatlas.data.db import get_connection
 from bizatlas.rules.engine import load_rules as load_file_rules
+from bizatlas.rules.engine import rule_fingerprint
 
 
 def custom_rules_path() -> Path:
@@ -50,7 +51,12 @@ def save_pilot_rule(rule: dict[str, Any]) -> dict[str, Any]:
     if path.exists():
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         existing = list(data.get("rules") or [])
-    existing = [r for r in existing if r.get("id") != rule.get("id")]
+    # 同 id（新规则已确定性生成）或同业务指纹（历史随机 id）都视为同一条，
+    # 否则同一句「商誉占比 > 0.25」会被反复追加成多条。
+    fp = rule_fingerprint(rule)
+    existing = [
+        r for r in existing if r.get("id") != rule.get("id") and rule_fingerprint(r) != fp
+    ]
     existing.append(rule)
     path.write_text(
         yaml.safe_dump({"rules": existing}, allow_unicode=True, sort_keys=False),

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from bizatlas.report.titles import make_analysis_title
+from bizatlas.risk.score import rank_hits
 
 
 def build_onepager(
@@ -14,7 +15,8 @@ def build_onepager(
 ) -> dict[str, Any]:
     """Assemble one-page risk summary slots from computed risk only (no LLM numbers)."""
     hits = risk.get("hits") or []
-    top = hits[:5]
+    # 排序口径与风险结论一致（已确认规则优先），而不是按规则文件加载顺序截前五
+    top = rank_hits(hits)[:5]
     dims = risk.get("dimensions") or []
     quality = risk.get("quality") or {}
     veto = risk.get("veto") or {}
