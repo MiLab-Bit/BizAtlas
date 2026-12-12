@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from bizatlas.config import get_settings
+from bizatlas.pipeline.schema import PIPELINE_SCHEMA
 from bizatlas.tenancy.context import ANONYMOUS_ORG_ID, LEGACY_ORG_ID
 
 SCHEMA = """
@@ -219,6 +220,14 @@ TENANT_TABLES = (
     "evidence",
     "feedback_events",
     "company_events",
+    "pipeline_runs",
+    "pipeline_batches",
+    "pipeline_records",
+    "pipeline_record_versions",
+    "pipeline_quarantine",
+    "pipeline_record_targets",
+    "pipeline_checkpoints",
+    "pipeline_entities",
 )
 
 
@@ -260,6 +269,7 @@ def init_db(db_path: str | None = None) -> Path:
     conn = get_connection(str(path))
     try:
         conn.executescript(SCHEMA)
+        conn.executescript(PIPELINE_SCHEMA)
         # 轻量迁移：CREATE TABLE IF NOT EXISTS 不会改动旧表结构，
         # 新增列用 ALTER 补（列已存在时静默跳过）。
         try:

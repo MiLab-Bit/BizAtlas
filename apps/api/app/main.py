@@ -67,6 +67,7 @@ from apps.api.app.routers import (  # noqa: E402
     auth,
     chat,
     companies,
+    pipeline,
     providers,
     reports,
     risk,
@@ -80,6 +81,7 @@ app.include_router(analyze.router)
 app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(companies.router)
+app.include_router(pipeline.router)
 app.include_router(providers.router)
 app.include_router(reports.router)
 app.include_router(risk.router)

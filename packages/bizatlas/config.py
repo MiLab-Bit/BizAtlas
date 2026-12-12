@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     bizatlas_upload_dir: str = str(ROOT / "uploads")
     bizatlas_export_dir: str = str(ROOT / "exports")
     bizatlas_providers_registry: str = str(ROOT / "content" / "providers" / "registry.yaml")
+    bizatlas_pipeline_config: str = str(ROOT / "content" / "pipeline" / "sources.yaml")
     bizatlas_rules_dir: str = str(ROOT / "content" / "rules")
     # 规则库单独一个 SQLite：规则热更新（NL 编译、确认/停用）与业务写入曾共用同一把
     # 写锁，WAL + busy_timeout 只是缓解。留空则落在业务库同目录的 rules.sqlite。

@@ -1,0 +1,2 @@
+row_id,source_credit_code,company_name,target_name,target_credit_code,relation,amount,amount_unit,ratio,ratio_unit,start_date,end_date,updated_at
+beta-rel-b-a,91320594MA20C8D6E2,蓝湾供应链有限公司,星桥智能制造股份有限公司,91310115MA1K4X2A1B,交易,1200,万元,0.08,ratio,2025-01-01,2025-12-31,2026-04-02T12:00:00Z

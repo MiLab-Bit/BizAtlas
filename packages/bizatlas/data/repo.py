@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +10,16 @@ from bizatlas.config import get_settings
 from bizatlas.contracts.models import Evidence, MetricValue
 from bizatlas.data.db import get_connection
 from bizatlas.tenancy.context import current_org_id
+
+
+def _as_date(value: Any) -> date | None:
+    """把库里的日期字符串收敛成 date；管道写入的 as_of 与契约类型保持一致。"""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
 
 
 def _now() -> str:
@@ -255,6 +265,7 @@ def load_metrics(company_id: str, org_id: str | None = None) -> list[MetricValue
                 value=r["value"],
                 unit=r["unit"] or "",
                 tier=DataTier(r["tier"] or "L1"),
+                as_of=_as_date(r["as_of"]),
                 source=source,
                 evidence_refs=ev_refs,
                 # 迁移前的存量行没有可信度记录：给 0.6（未知中等），不冒充 0.95
