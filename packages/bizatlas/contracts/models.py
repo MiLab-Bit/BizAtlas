@@ -84,6 +84,9 @@ class RuleHit(BaseModel):
     contribute_to_score: bool = True
     explain: str = ""
     evidence_refs: list[str] = Field(default_factory=list)  # 关联 Evidence.evidence_id
+    # 可追溯：命中来自哪一版规则、当时是否处在灰度分流中
+    rule_version: str = ""
+    canary: float | None = None
 
 
 class DimensionScore(BaseModel):
