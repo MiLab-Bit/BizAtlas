@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import json
 import queue
 import threading
@@ -199,7 +200,9 @@ async def analyze_pipeline_stream(
             finally:
                 q.put(("end", None))
 
-        t = threading.Thread(target=_run, daemon=True)
+        # 线程不继承 ContextVar：显式复制请求上下文，租户归属才能传到评分内核
+        ctx = contextvars.copy_context()
+        t = threading.Thread(target=ctx.run, args=(_run,), daemon=True)
         t.start()
         while True:
             try:

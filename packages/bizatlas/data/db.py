@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from bizatlas.config import get_settings
+from bizatlas.tenancy.context import ANONYMOUS_ORG_ID, LEGACY_ORG_ID
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies (
@@ -158,6 +159,21 @@ CREATE TABLE IF NOT EXISTS model_providers (
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS orgs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS org_members (
+  org_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (org_id, user_id),
+  FOREIGN KEY(org_id) REFERENCES orgs(id)
+);
+
 CREATE TABLE IF NOT EXISTS feedback_events (
   id TEXT PRIMARY KEY,
   report_id TEXT,
@@ -172,6 +188,24 @@ CREATE TABLE IF NOT EXISTS feedback_events (
 
 
 """
+
+
+# 需要租户归属的业务表（rules / sources 是全局配置，不在此列）
+TENANT_TABLES = (
+    "companies",
+    "documents",
+    "document_chunks",
+    "financial_statements",
+    "financial_metrics",
+    "entities_relations",
+    "rule_hits",
+    "risk_scores",
+    "reports",
+    "alerts",
+    "workflows",
+    "evidence",
+    "feedback_events",
+)
 
 
 def resolve_db_backend(dsn: str | None = None) -> str:
@@ -227,6 +261,26 @@ def init_db(db_path: str | None = None) -> Path:
                 conn.execute(col_sql)
             except sqlite3.OperationalError:
                 pass
+        # —— 多租户：业务表补 org_id（存量行落 org-legacy，后续按需转组织）——
+        for table in TENANT_TABLES:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN org_id TEXT")
+            except sqlite3.OperationalError:
+                pass
+            conn.execute(
+                f"UPDATE {table} SET org_id = ? WHERE org_id IS NULL", (LEGACY_ORG_ID,)
+            )
+            conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_{table}_org ON {table}(org_id)"
+            )
+        conn.execute(
+            "INSERT OR IGNORE INTO orgs (id, name, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
+            (LEGACY_ORG_ID, "历史数据（迁移前）"),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO orgs (id, name, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
+            (ANONYMOUS_ORG_ID, "演示组织"),
+        )
         conn.commit()
     finally:
         conn.close()

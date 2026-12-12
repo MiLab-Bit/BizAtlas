@@ -334,6 +334,10 @@ class AuthEnforcementMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(AuditMiddleware)
 
+from apps.api.app.tenant_middleware import TenantContextMiddleware  # noqa: E402
+
+app.add_middleware(TenantContextMiddleware)
+
 app.add_middleware(AuthEnforcementMiddleware)
 
 # ── 路由拆分（2026-10）：按域挂载，处理器见 app/routers/ ──

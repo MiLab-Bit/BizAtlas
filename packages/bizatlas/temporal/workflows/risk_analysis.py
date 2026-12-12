@@ -60,6 +60,7 @@ class RiskAnalysisWorkflow:
             "intent": inp.intent,
             "template_id": inp.template_id,
             "options": inp.options,
+            "org_id": inp.org_id,
         }
 
         # 1) 评分内核（确定性，唯一事实源）

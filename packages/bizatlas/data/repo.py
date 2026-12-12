@@ -9,27 +9,38 @@ from typing import Any
 from bizatlas.config import get_settings
 from bizatlas.contracts.models import Evidence, MetricValue
 from bizatlas.data.db import get_connection
+from bizatlas.tenancy.context import current_org_id
 
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def create_company(name: str, industry: str = "") -> dict[str, Any]:
+def _org(org_id: str | None) -> str:
+    """租户归属：显式传入优先，否则取当前上下文；未设置直接报错，绝不回落全表。"""
+    return org_id or current_org_id()
+
+
+def create_company(
+    name: str, industry: str = "", org_id: str | None = None
+) -> dict[str, Any]:
+    org = _org(org_id)
     company_id = f"co-{uuid.uuid4().hex[:10]}"
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO companies (id, name, industry, created_at) VALUES (?, ?, ?, ?)",
-            (company_id, name, industry, _now()),
+            "INSERT INTO companies (id, name, industry, org_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            (company_id, name, industry, org, _now()),
         )
         conn.commit()
     finally:
         conn.close()
-    return {"id": company_id, "name": name, "industry": industry}
+    return {"id": company_id, "name": name, "industry": industry, "org_id": org}
 
 
-def save_evidence(company_id: str, evidence: list[Evidence]) -> int:
+def save_evidence(
+    company_id: str, evidence: list[Evidence], org_id: str | None = None
+) -> int:
     """持久化证据链：每条 MetricValue/RuleHit 关联的 Evidence 落到 evidence 表。
 
     阶段 1 之前，RiskResult.evidence_refs 只是孤儿 ID；现在解析阶段真正产出
@@ -37,16 +48,18 @@ def save_evidence(company_id: str, evidence: list[Evidence]) -> int:
     """
     if not evidence:
         return 0
+    org = _org(org_id)
     conn = get_connection()
     try:
         for ev in evidence:
             conn.execute(
                 "INSERT INTO evidence "
-                "(id, company_id, evidence_id, source_type, doc_id, page, bbox, doc_sha256, content_snippet, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(id, company_id, org_id, evidence_id, source_type, doc_id, page, bbox, doc_sha256, content_snippet, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     f"ev-{uuid.uuid4().hex[:12]}",
                     company_id,
+                    org,
                     ev.evidence_id,
                     ev.source_type,
                     ev.doc_id,
@@ -63,37 +76,41 @@ def save_evidence(company_id: str, evidence: list[Evidence]) -> int:
     return len(evidence)
 
 
-def list_evidence(company_id: str) -> list[Evidence]:
+def list_evidence(company_id: str, org_id: str | None = None) -> list[Evidence]:
+    org = _org(org_id)
     conn = get_connection()
     try:
         rows = conn.execute(
             "SELECT evidence_id, source_type, doc_id, page, bbox, doc_sha256, content_snippet, created_at "
-            "FROM evidence WHERE company_id = ? ORDER BY created_at ASC",
-            (company_id,),
+            "FROM evidence WHERE company_id = ? AND org_id = ? ORDER BY created_at ASC",
+            (company_id, org),
         ).fetchall()
     finally:
         conn.close()
     return [Evidence(**dict(r)) for r in rows]
 
 
-def get_company(company_id: str) -> dict[str, Any] | None:
+def get_company(company_id: str, org_id: str | None = None) -> dict[str, Any] | None:
+    org = _org(org_id)
     conn = get_connection()
     try:
         row = conn.execute(
-            "SELECT id, name, industry, created_at FROM companies WHERE id = ?",
-            (company_id,),
+            "SELECT id, name, industry, created_at FROM companies WHERE id = ? AND org_id = ?",
+            (company_id, org),
         ).fetchone()
         return dict(row) if row else None
     finally:
         conn.close()
 
 
-def list_companies(limit: int = 50) -> list[dict[str, Any]]:
+def list_companies(limit: int = 50, org_id: str | None = None) -> list[dict[str, Any]]:
+    org = _org(org_id)
     conn = get_connection()
     try:
         rows = conn.execute(
-            "SELECT id, name, industry, created_at FROM companies ORDER BY created_at DESC LIMIT ?",
-            (limit,),
+            "SELECT id, name, industry, created_at FROM companies WHERE org_id = ? "
+            "ORDER BY created_at DESC LIMIT ?",
+            (org, limit),
         ).fetchall()
         return [dict(r) for r in rows]
     finally:
@@ -105,14 +122,16 @@ def save_document(
     filename: str,
     dest: Path,
     status: str = "parsed",
+    org_id: str | None = None,
 ) -> str:
+    org = _org(org_id)
     doc_id = f"doc-{uuid.uuid4().hex[:10]}"
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO documents (id, company_id, filename, path, status, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (doc_id, company_id, filename, str(dest), status, _now()),
+            "INSERT INTO documents (id, company_id, org_id, filename, path, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (doc_id, company_id, org, filename, str(dest), status, _now()),
         )
         conn.commit()
     finally:
@@ -120,19 +139,26 @@ def save_document(
     return doc_id
 
 
-def replace_metrics(company_id: str, metrics: list[MetricValue]) -> int:
+def replace_metrics(
+    company_id: str, metrics: list[MetricValue], org_id: str | None = None
+) -> int:
+    org = _org(org_id)
     conn = get_connection()
     try:
-        conn.execute("DELETE FROM financial_metrics WHERE company_id = ?", (company_id,))
+        conn.execute(
+            "DELETE FROM financial_metrics WHERE company_id = ? AND org_id = ?",
+            (company_id, org),
+        )
         for m in metrics:
             mid = f"m-{uuid.uuid4().hex[:12]}"
             conn.execute(
                 "INSERT INTO financial_metrics "
-                "(id, company_id, name, value, unit, tier, as_of, source_json, evidence_refs) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(id, company_id, org_id, name, value, unit, tier, as_of, source_json, evidence_refs) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     mid,
                     company_id,
+                    org,
                     m.name,
                     m.value,
                     m.unit,
@@ -148,15 +174,16 @@ def replace_metrics(company_id: str, metrics: list[MetricValue]) -> int:
     return len(metrics)
 
 
-def load_metrics(company_id: str) -> list[MetricValue]:
+def load_metrics(company_id: str, org_id: str | None = None) -> list[MetricValue]:
     from bizatlas.contracts.models import DataTier, MetricSource
 
+    org = _org(org_id)
     conn = get_connection()
     try:
         rows = conn.execute(
             "SELECT name, value, unit, tier, as_of, source_json, evidence_refs "
-            "FROM financial_metrics WHERE company_id = ?",
-            (company_id,),
+            "FROM financial_metrics WHERE company_id = ? AND org_id = ?",
+            (company_id, org),
         ).fetchall()
     finally:
         conn.close()
@@ -180,7 +207,9 @@ def load_metrics(company_id: str) -> list[MetricValue]:
     return out
 
 
-def save_risk_score(company_id: str, risk_payload: dict[str, Any]) -> str:
+def save_risk_score(
+    company_id: str, risk_payload: dict[str, Any], org_id: str | None = None
+) -> str:
     """持久化一次风控评分，返回评分行 id。
 
     去重：若该企业最新一条评分的关键字段（grade / score / master_scale / pd / reason_codes）
@@ -199,13 +228,14 @@ def save_risk_score(company_id: str, risk_payload: dict[str, Any]) -> str:
         if risk_payload.get("modules") else None
     )
     payload_json = json.dumps(risk_payload, ensure_ascii=False)
+    org = _org(org_id)
 
     conn = get_connection()
     try:
         latest = conn.execute(
             "SELECT id, grade, score, master_scale, pd, reason_codes_json FROM risk_scores "
-            "WHERE company_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-            (company_id,),
+            "WHERE company_id = ? AND org_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+            (company_id, org),
         ).fetchone()
         # 同分复用：关键字段全等则视为重复计算，直接返回既有 id
         if latest is not None and (
@@ -219,11 +249,12 @@ def save_risk_score(company_id: str, risk_payload: dict[str, Any]) -> str:
 
         rid = f"rs-{uuid.uuid4().hex[:10]}"
         conn.execute(
-            "INSERT INTO risk_scores (id, company_id, grade, score, master_scale, pd, reason_codes_json, payload_json, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO risk_scores (id, company_id, org_id, grade, score, master_scale, pd, reason_codes_json, payload_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 rid,
                 company_id,
+                org,
                 grade,
                 score,
                 master_scale,
@@ -244,16 +275,19 @@ def save_report(
     template_id: str,
     payload: dict[str, Any],
     status: str = "generated",
+    org_id: str | None = None,
 ) -> str:
+    org = _org(org_id)
     report_id = f"rp-{uuid.uuid4().hex[:10]}"
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO reports (id, company_id, template_id, status, payload_json, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO reports (id, company_id, org_id, template_id, status, payload_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 report_id,
                 company_id,
+                org,
                 template_id,
                 status,
                 json.dumps(payload, ensure_ascii=False),
@@ -266,15 +300,16 @@ def save_report(
     return report_id
 
 
-def list_reports(limit: int = 40) -> list[dict[str, Any]]:
+def list_reports(limit: int = 40, org_id: str | None = None) -> list[dict[str, Any]]:
     from bizatlas.report.titles import make_analysis_title, status_label
 
+    org = _org(org_id)
     conn = get_connection()
     try:
         rows = conn.execute(
             "SELECT id, company_id, template_id, status, payload_json, created_at FROM reports "
-            "ORDER BY created_at DESC LIMIT ?",
-            (limit,),
+            "WHERE org_id = ? ORDER BY created_at DESC LIMIT ?",
+            (org, limit),
         ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
@@ -311,13 +346,14 @@ def list_reports(limit: int = 40) -> list[dict[str, Any]]:
         conn.close()
 
 
-def get_report(report_id: str) -> dict[str, Any] | None:
+def get_report(report_id: str, org_id: str | None = None) -> dict[str, Any] | None:
+    org = _org(org_id)
     conn = get_connection()
     try:
         row = conn.execute(
             "SELECT id, company_id, template_id, status, payload_json, created_at "
-            "FROM reports WHERE id = ?",
-            (report_id,),
+            "FROM reports WHERE id = ? AND org_id = ?",
+            (report_id, org),
         ).fetchone()
         if not row:
             return None
@@ -342,15 +378,18 @@ def export_dir() -> Path:
     return path
 
 
-def ensure_company(company_id: str, name: str, industry: str = "") -> dict[str, Any]:
-    existing = get_company(company_id)
+def ensure_company(
+    company_id: str, name: str, industry: str = "", org_id: str | None = None
+) -> dict[str, Any]:
+    org = _org(org_id)
+    existing = get_company(company_id, org_id=org)
     if existing:
         return existing
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO companies (id, name, industry, created_at) VALUES (?, ?, ?, ?)",
-            (company_id, name, industry, _now()),
+            "INSERT INTO companies (id, name, industry, org_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            (company_id, name, industry, org, _now()),
         )
         conn.commit()
     finally:
@@ -364,24 +403,28 @@ def save_workflow(
     stage: str,
     payload: dict[str, Any],
     workflow_id: str | None = None,
+    org_id: str | None = None,
 ) -> str:
+    org = _org(org_id)
     wid = workflow_id or f"wf-{uuid.uuid4().hex[:10]}"
     conn = get_connection()
     try:
         if workflow_id:
             conn.execute(
-                "UPDATE workflows SET stage = ?, payload_json = ?, updated_at = ? WHERE id = ?",
-                (stage, json.dumps(payload, ensure_ascii=False), _now(), wid),
+                "UPDATE workflows SET stage = ?, payload_json = ?, updated_at = ? "
+                "WHERE id = ? AND org_id = ?",
+                (stage, json.dumps(payload, ensure_ascii=False), _now(), wid, org),
             )
         else:
             conn.execute(
                 "INSERT INTO workflows "
-                "(id, template_id, company_id, stage, payload_json, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(id, template_id, company_id, org_id, stage, payload_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     wid,
                     template_id,
                     company_id,
+                    org,
                     stage,
                     json.dumps(payload, ensure_ascii=False),
                     _now(),
@@ -394,13 +437,14 @@ def save_workflow(
     return wid
 
 
-def get_workflow(workflow_id: str) -> dict[str, Any] | None:
+def get_workflow(workflow_id: str, org_id: str | None = None) -> dict[str, Any] | None:
+    org = _org(org_id)
     conn = get_connection()
     try:
         row = conn.execute(
             "SELECT id, template_id, company_id, stage, payload_json, created_at, updated_at "
-            "FROM workflows WHERE id = ?",
-            (workflow_id,),
+            "FROM workflows WHERE id = ? AND org_id = ?",
+            (workflow_id, org),
         ).fetchone()
         if not row:
             return None
@@ -411,13 +455,14 @@ def get_workflow(workflow_id: str) -> dict[str, Any] | None:
         conn.close()
 
 
-def list_workflows(limit: int = 30) -> list[dict[str, Any]]:
+def list_workflows(limit: int = 30, org_id: str | None = None) -> list[dict[str, Any]]:
+    org = _org(org_id)
     conn = get_connection()
     try:
         rows = conn.execute(
             "SELECT id, template_id, company_id, stage, created_at, updated_at "
-            "FROM workflows ORDER BY updated_at DESC LIMIT ?",
-            (limit,),
+            "FROM workflows WHERE org_id = ? ORDER BY updated_at DESC LIMIT ?",
+            (org, limit),
         ).fetchall()
         return [dict(r) for r in rows]
     finally:
