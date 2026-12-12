@@ -276,7 +276,7 @@ class SyncRunner:
         except Exception as exc:  # noqa: BLE001
             self.store.fail_batch(batch, exc, [])
             return self.store.get_run(run["id"], org_id) or run
-        finished = self.store.finish_run(run["id"], org_id)
-        if finished["status"] == "succeeded":
-            self.store.resolve_quarantine(quarantine_id, org_id, run["id"])
-        return finished
+        # 是否算解决由入库路径自己判定：记录合格入库时会把隔离行标 resolved，
+        # 仍不合格则重新隔离同一行。运行状态 succeeded 只说明流程跑完，不代表记录合格，
+        # 这里再补一次 resolve 会把「重试仍然失败」的记录误标成已解决。
+        return self.store.finish_run(run["id"], org_id)

@@ -211,3 +211,30 @@ def test_verify_batches_target_lookups_beyond_one_chunk(store, tmp_path):
     assert result["verified_targets"]["companies"] == 600
     assert result["missing_targets"] == []
     assert result["verified"] is True
+
+
+def test_retry_that_still_fails_keeps_record_quarantined(store, tmp_path):
+    """重试只是把记录重新过一遍：仍不合格就必须保持隔离，不能被标成已解决。"""
+    bad = [
+        {
+            "record_id": "r1",
+            "company_name": "甲公司",
+            "target_name": "乙公司",
+            "relation_type": "神秘关系",
+            "start_date": "2025-01-01",
+            "updated_at": "2026-02-01",
+        }
+    ]
+    _sync(store, tmp_path, "relation", bad)
+    open_rows = store.list_quarantine(ORG, status="quarantined")
+    assert len(open_rows) == 1
+
+    run = SyncRunner(store).retry_quarantine(
+        open_rows[0]["id"], org_id=ORG, spec=_spec(tmp_path, "relation")
+    )
+    assert run["status"] != "succeeded", "仍有隔离项时运行不能算成功"
+
+    still = store.list_quarantine(ORG, status="quarantined")
+    assert len(still) == 1, "仍不合格的记录必须留隔离队列"
+    assert still[0]["attempts"] >= 2
+    assert store.list_quarantine(ORG, status="resolved") == []

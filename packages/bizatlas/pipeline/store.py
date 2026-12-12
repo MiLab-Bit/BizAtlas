@@ -741,18 +741,6 @@ class PipelineStore:
         finally:
             conn.close()
 
-    def resolve_quarantine(self, quarantine_id: str, org_id: str, run_id: str) -> None:
-        conn = self._connect()
-        try:
-            conn.execute(
-                """UPDATE pipeline_quarantine SET status='resolved', resolved_at=?, resolved_run_id=?,
-                   resolution_note='隔离记录重试成功' WHERE id=? AND org_id=? AND status='quarantined'""",
-                (utc_now(), run_id, quarantine_id, org_id),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-
     def list_records(
         self, org_id: str, *, source_id: str | None = None, record_type: str | None = None,
         company_id: str | None = None, limit: int = 100,

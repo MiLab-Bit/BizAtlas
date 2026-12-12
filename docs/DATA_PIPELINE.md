@@ -337,6 +337,9 @@ sources:
 
 - `pipeline_runs` / `pipeline_batches`：任务状态、游标、计数、耗时和错误；
 - `pipeline_checkpoints`：增量位置；
+- `pipeline_record_targets`：每次运行写过的业务行各记一行（主键含 `run_id`）。同一行
+  被多次运行覆盖时，核验按 `created_at` 取最后一次写入者，只有本运行是最后写入者才比对值。
+  台账随运行累积，核验只查本运行涉及的目标键，不做全表扫描。
 - `pipeline_metric_history`：指标版本留痕。`financial_metrics` 按「企业 + 指标名」覆盖写，
   覆盖后旧值就没了；这里按运行留一版（值、报告期、`run_id`、`record_id`），只在值或报告期
   真的变化时追加，重复同步不会灌水。`PipelineStore.metric_history(org_id, company_id, name)`
