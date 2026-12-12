@@ -11,9 +11,7 @@ from bizatlas.identity import get_user_by_email, get_user_by_public_id, register
 from bizatlas.tools.permissions import matrix_summary
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from apps.api.app.main import (
-    AdminBootstrapRequest,
-)
+from apps.api.app.schemas import AdminBootstrapRequest
 from apps.api.auth_deps import guard
 from apps.api.rate_limit import get_client_ip as _client_ip
 

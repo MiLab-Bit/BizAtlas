@@ -6,6 +6,7 @@ import logging
 import threading
 
 from bizatlas.auth.rbac import Action, Principal
+from bizatlas.config import get_settings
 from bizatlas.contracts.models import AnalyzeRequest, Envelope
 from bizatlas.data import repo
 from bizatlas.ingest.upload import ingest_metrics_file
@@ -15,10 +16,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import StreamingResponse
 
 from apps.api.app import engine
-from apps.api.app.main import (
-    _validate_upload,
-    settings,
-)
+from apps.api.app.upload_guard import validate_upload
 from apps.api.auth_deps import guard
 
 logger = logging.getLogger("bizatlas.api.analyze")
@@ -39,7 +37,7 @@ def analyze(
         data=result,
         meta={
             "request_id": result.get("task_id"),
-            "mode": settings.bizatlas_mode,
+            "mode": get_settings().bizatlas_mode,
             "degraded": degraded,
         },
     )
@@ -65,7 +63,7 @@ async def analyze_pipeline(
         data=result,
         meta={
             "request_id": result.get("task_id"),
-            "mode": settings.bizatlas_mode,
+            "mode": get_settings().bizatlas_mode,
             "pipeline_mode": result.get("pipeline_mode"),
             "degraded": degraded,
             "engine": engine_name,
@@ -162,7 +160,7 @@ async def quick_upload_analyze(
     principal: Principal = Depends(guard(Action.DATA_WRITE)),
 ) -> Envelope[dict]:
     company = repo.create_company(name, industry)
-    content = await _validate_upload(file, request)
+    content = await validate_upload(file, request)
     try:
         ingested = ingest_metrics_file(company["id"], file.filename or "metrics.csv", content)
     except ValueError as exc:

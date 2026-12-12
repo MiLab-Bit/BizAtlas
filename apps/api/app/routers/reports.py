@@ -10,9 +10,7 @@ from bizatlas.report.titles import make_analysis_title, status_label
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 
-from apps.api.app.main import (
-    ReportRequest,
-)
+from apps.api.app.schemas import ReportRequest
 from apps.api.auth_deps import guard
 
 router = APIRouter()
