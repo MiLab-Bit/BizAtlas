@@ -17,6 +17,17 @@ def _tokenize(text: str) -> list[str]:
 
 
 def index_text(document_id: str, text: str, *, page: int | None = None, chunk_size: int = 180) -> int:
+    """给已登记的文档建分块索引。
+
+    documents 行必须先存在：外键打开后孤儿 chunk 会直接 integrity error，而在关闭
+    外键时它只会悄悄污染检索结果（查得到文档、点进去没有来源）。所以这里显式拦。
+    """
+    from bizatlas.data import repo
+
+    if repo.get_document(document_id) is None:
+        raise ValueError(
+            f"document {document_id} 未登记：请先走上传接口入库，再建索引"
+        )
     chunks = []
     text = text.strip()
     if not text:
@@ -88,9 +99,42 @@ def _tfidf_rank(query: str, chunks: list[dict[str, Any]], top_k: int = 3) -> lis
     ]
 
 
+def _fixture_document(fixture_id: str) -> str:
+    """案例文档也需要归属：挂在一个固定的演示企业下，幂等复用。"""
+    from bizatlas.data import repo
+    from bizatlas.tenancy.context import current_org_id
+
+    # 文档 id 是全局主键、查询却按 org 过滤：id 里必须带 org，否则跨租户互相顶掉
+    doc_id = f"fixture-doc-{current_org_id()}-{fixture_id}"
+    if repo.get_document(doc_id) is not None:
+        return doc_id
+    company = repo.get_company_by_name("案例样本企业") or repo.create_company(
+        "案例样本企业", "demo-fixture"
+    )
+    from bizatlas.data.db import get_connection
+
+    conn = get_connection()
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO documents (id, company_id, org_id, filename, path, status) "
+            "VALUES (?, ?, ?, ?, ?, 'fixture')",
+            (
+                doc_id,
+                company["id"],
+                current_org_id(),
+                f"{fixture_id}.txt",
+                f"fixture://{fixture_id}",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return doc_id
+
+
 def ensure_fixture_index(fixture_id: str) -> str:
     """Index fixture excerpt/company json text under a synthetic document id."""
-    doc_id = f"fixture-doc-{fixture_id}"
+    doc_id = _fixture_document(fixture_id)
     parts = []
     company_json = fixtures_root() / fixture_id / "company.json"
     if company_json.exists():
