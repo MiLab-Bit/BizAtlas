@@ -219,6 +219,19 @@ checkpoint 键为 `(org_id, source_id, record_type)`，保存下一页游标、w
 任务结果返回，HTTP 200 不代表全部干净：请检查 `data.summary.ok`、run 状态和批次错误。
 样例中存在故意隔离的数据时，顶层 `ok=false`，`error_count` 仍可为 0，因为源读取没有失败。
 
+### 目标核验核对到什么程度
+
+`/verify` 不只数行数，按三层核对，任一层不通过即 `verified=false`：
+
+1. **记录层**：本运行涉及的 canonical 记录都还在 `pipeline_records` 中。
+2. **目标行层**：`pipeline_record_targets` 里的每个业务行都真实存在。
+3. **值层**：库内 `financial_metrics` 的名称、数值、报告期与写入时的载荷一致；`entities_relations`
+   的 `src`/`dst` 与载荷一致。
+
+指标按「企业 + 指标名」upsert，同一目标行会被不同报告期或后续运行覆盖，所以值层只在
+**本运行是最后一次写入者**时生效：同一目标键被后续运行写过，计入 `superseded_targets` 而不判失败；
+同一次运行内多条记录写同一目标行时，库内值只要与其中任一条相符即通过。
+
 ## 6. 数据源配置
 
 默认 `content/pipeline/sources.yaml`，可用 `BIZATLAS_PIPELINE_CONFIG` 覆盖。文件路径相对

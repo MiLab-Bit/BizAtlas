@@ -753,12 +753,41 @@ class PipelineStore:
                    WHERE v.run_id=? AND v.org_id=?""", (run_id, org_id)
             ).fetchall()
             targets = conn.execute(
-                "SELECT target_table,target_key FROM pipeline_record_targets WHERE run_id=? AND org_id=?",
+                "SELECT record_id,target_table,target_key FROM pipeline_record_targets "
+                "WHERE run_id=? AND org_id=?",
                 (run_id, org_id),
             ).fetchall()
+            # 记录归属：last_run_id 仍是本次运行，才谈得上「值对不对」；被后续运行
+            # 覆盖过的记录只核对目标行是否存在（按指标名 upsert，后写覆盖是设计行为）
+            owned = {
+                row["id"]: row["payload_json"]
+                for row in conn.execute(
+                    "SELECT id,payload_json FROM pipeline_records WHERE org_id=? AND last_run_id=? AND id IN "
+                    "(SELECT record_id FROM pipeline_record_targets WHERE run_id=? AND org_id=?)",
+                    (org_id, run_id, run_id, org_id),
+                ).fetchall()
+            }
+            # 同一目标键可能被多次运行先后写入（按指标名 upsert，后写覆盖是设计行为）。
+            # 只有「本运行是最后一次写它」时才谈得上值对不对，否则算被后续运行取代。
+            latest_writer: dict[tuple[str, str], str] = {}
+            for row in conn.execute(
+                """SELECT target_table,target_key,run_id FROM pipeline_record_targets
+                   WHERE org_id=? ORDER BY created_at, rowid""",
+                (org_id,),
+            ):
+                latest_writer[(row["target_table"], row["target_key"])] = row["run_id"]
+            expectations: dict[tuple[str, str], list[str]] = {}
+            for target in targets:
+                payload = owned.get(target["record_id"])
+                if payload:
+                    expectations.setdefault(
+                        (target["target_table"], target["target_key"]), []
+                    ).append(payload)
             found_counts = {name: 0 for name in sorted(TARGET_TABLES)}
             expected_counts = {name: 0 for name in sorted(TARGET_TABLES)}
             missing: list[dict[str, str]] = []
+            mismatched: list[dict[str, str]] = []
+            superseded = 0
             for target in targets:
                 table = target["target_table"]
                 if table not in TARGET_TABLES:
@@ -770,6 +799,16 @@ class PipelineStore:
                 ).fetchone()
                 if exists:
                     found_counts[table] += 1
+                    if latest_writer.get((table, target["target_key"])) != run_id:
+                        superseded += 1
+                        continue
+                    expected_payloads = expectations.get((table, target["target_key"]))
+                    if not expected_payloads:
+                        superseded += 1
+                        continue
+                    mismatched.extend(
+                        self._target_value_drift(conn, target, expected_payloads, org_id)
+                    )
                 else:
                     missing.append({"table": table, "id": target["target_key"]})
             source_records = conn.execute(
@@ -778,11 +817,111 @@ class PipelineStore:
             ).fetchone()["n"]
             missing_records = [r["record_id"] for r in record_rows if not r["present_id"]]
             return {
-                "run_id": run_id, "verified": not missing and not missing_records,
+                "run_id": run_id, "verified": not missing and not missing_records and not mismatched,
                 "canonical_records_in_run": len(record_rows), "missing_records": missing_records,
                 "expected_targets": expected_counts, "verified_targets": found_counts,
-                "missing_targets": missing[:100], "current_source_record_count": source_records,
+                "missing_targets": missing[:100], "mismatched_targets": mismatched[:100],
+                "superseded_targets": superseded,
+                "current_source_record_count": source_records,
                 "run_status": run["status"], "quarantined_count": run["quarantined_count"],
             }
         finally:
             conn.close()
+
+    @staticmethod
+    def _target_value_drift(
+        conn: sqlite3.Connection,
+        target: sqlite3.Row,
+        payload_jsons: list[str],
+        org_id: str,
+    ) -> list[dict[str, str]]:
+        """目标行存在还不够：值与报告期也得对得上，否则核验只是复述计数。
+
+        同一目标键可能被同一次运行里的多条记录先后写入（例如两个报告期落同一指标），
+        库内值只要与其中任一条记录相符就不算漂移；都不符才报。
+        """
+        payloads: list[dict[str, Any]] = []
+        for raw in payload_jsons:
+            try:
+                payloads.append(json.loads(raw or "{}"))
+            except json.JSONDecodeError:
+                continue
+        if not payloads:
+            return []
+        table, key = target["target_table"], target["target_key"]
+        drift: list[dict[str, str]] = []
+        if table == "financial_metrics":
+            row = conn.execute(
+                "SELECT name,value,as_of FROM financial_metrics WHERE id=? AND org_id=?",
+                (key, org_id),
+            ).fetchone()
+            if row is None:
+                return []
+            name = row["name"]
+            actual = float(row["value"] or 0)
+            candidates: list[tuple[float, str | None]] = []
+            for payload in payloads:
+                expected = {
+                    str(m["name"]): m["value"]
+                    for m in payload.get("metrics") or []
+                    if "name" in m
+                }
+                if name in expected:
+                    candidates.append((float(expected[name]), payload.get("period")))
+            if not candidates:
+                return []
+            if any(
+                float(value) == actual
+                and (not period or not row["as_of"] or str(row["as_of"])[:10] == str(period)[:10])
+                for value, period in candidates
+            ):
+                return []
+            expected_value, expected_period = candidates[-1]
+            if float(expected_value) != actual:
+                drift.append(
+                    {
+                        "table": table,
+                        "id": key,
+                        "reason": f"值不符：库内 {row['value']} 期望 {expected_value}",
+                    }
+                )
+            elif expected_period and row["as_of"] and str(row["as_of"])[:10] != str(expected_period)[:10]:
+                drift.append(
+                    {
+                        "table": table,
+                        "id": key,
+                        "reason": f"报告期不符：库内 {row['as_of']} 期望 {expected_period}",
+                    }
+                )
+        elif table == "entities_relations":
+            row = conn.execute(
+                "SELECT src,dst FROM entities_relations WHERE id=?", (key,)
+            ).fetchone()
+            if row is None:
+                return []
+            pairs = [
+                (
+                    (payload.get("source") or {}).get("name"),
+                    (payload.get("target") or {}).get("name"),
+                )
+                for payload in payloads
+            ]
+            if any(
+                (not src or row["src"] == src) and (not dst or row["dst"] == dst)
+                for src, dst in pairs
+            ):
+                return []
+            source_name, target_name = pairs[-1]
+            if source_name and row["src"] and row["src"] != source_name:
+                drift.append(
+                    {"table": table, "id": key, "reason": f"src 不符：库内 {row['src']} 期望 {source_name}"}
+                )
+            if target_name and row["dst"] and row["dst"] != target_name:
+                drift.append(
+                    {
+                        "table": table,
+                        "id": key,
+                        "reason": f"dst 不符：库内 {row['dst']} 期望 {target_name}",
+                    }
+                )
+        return drift
