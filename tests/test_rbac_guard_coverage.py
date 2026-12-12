@@ -105,10 +105,12 @@ def auth_on(monkeypatch):
 
     monkeypatch.setenv("BIZATLAS_AUTH_DISABLED", "false")
     monkeypatch.setenv("BIZATLAS_AUTH_SECRET", "test-guard-secret-" + "0" * 32)
+    monkeypatch.setenv("BIZATLAS_INTEGRITY_SECRET", "test-integrity-secret-" + "0" * 32)
     get_settings.cache_clear()
     yield
     monkeypatch.delenv("BIZATLAS_AUTH_DISABLED", raising=False)
     monkeypatch.delenv("BIZATLAS_AUTH_SECRET", raising=False)
+    monkeypatch.delenv("BIZATLAS_INTEGRITY_SECRET", raising=False)
     get_settings.cache_clear()
 
 

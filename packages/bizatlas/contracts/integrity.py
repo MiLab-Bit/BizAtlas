@@ -6,8 +6,9 @@
 设计要点
 --------
 - 对报告载荷做**确定性规范化**（排序键、ASCII 安全、忽略 None），保证同一内容哈希稳定。
-- 用 HMAC-SHA256 对载荷哈希签名，密钥来自环境变量 ``BIZATLAS_INTEGRITY_SECRET``，
-  缺失时回退到开发密钥并告警（**生产必须配置密钥**）。
+- 用 HMAC-SHA256 对载荷哈希签名，密钥来自 ``BIZATLAS_INTEGRITY_SECRET``。
+  生产态（鉴权开启）缺失即拒绝签名/校验（``IntegritySecretMissing``）——开发密钥
+  写在仓库里，留着它等于签名可被任何人重算；只有演示态才回落到开发密钥并告警。
 - 支持**链式** ``prev_hash``：每份新报告的哈希可指向上一份，形成不可篡改的序列。
 - ``verify`` 可独立校验：载荷被改动、签名被替换、密钥不对都会判定失败。
 """
@@ -24,6 +25,10 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 DEV_SECRET = "dev-insecure-integrity-secret-CHANGE-ME"
+
+
+class IntegritySecretMissing(RuntimeError):
+    """生产态缺签名密钥：宁可拒签/拒验，也不产出可被伪造的「防篡改」记录。"""
 ALGO = "sha256"
 
 
@@ -37,13 +42,42 @@ class IntegrityRecord(BaseModel):
     verifier: str = "bizatlas-integrity"
 
 
+def _settings():
+    """延迟导入 config：避免 contracts <-> config 在 import 期相互牵扯。"""
+    try:
+        from bizatlas.config import get_settings
+
+        return get_settings()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _resolve_secret(secret: str | None) -> tuple[str, bool]:
     if secret:
         return secret, False
-    env = os.getenv("BIZATLAS_INTEGRITY_SECRET")
+    settings = _settings()
+    configured = (getattr(settings, "bizatlas_integrity_secret", "") or "").strip()
+    if configured:
+        return configured, False
+    env = (os.getenv("BIZATLAS_INTEGRITY_SECRET") or "").strip()
     if env:
         return env, False
     return DEV_SECRET, True
+
+
+def _enforce_secret_present() -> None:
+    """生产态（鉴权开启）缺密钥直接抛错，不给「带病签名」的机会。"""
+    settings = _settings()
+    if settings is None:
+        return
+    if getattr(settings, "bizatlas_auth_disabled", True):
+        return
+    if (getattr(settings, "bizatlas_integrity_secret", "") or "").strip():
+        return
+    raise IntegritySecretMissing(
+        "BIZATLAS_AUTH_DISABLED=false 但 BIZATLAS_INTEGRITY_SECRET 为空："
+        "拒绝用内置开发密钥签名/校验报告（该密钥公开，签名可被伪造）。"
+    )
 
 
 def _default(o: Any) -> Any:
@@ -86,6 +120,8 @@ def sign(
     """对报告载荷签名，返回完整性记录。"""
 
     secret_resolved, insecure = _resolve_secret(secret)
+    if insecure:
+        _enforce_secret_present()
     if insecure and os.getenv("BIZATLAS_ENV", "dev") != "test":
         # 仅告警，不阻断（测试环境除外）
         import warnings
@@ -116,7 +152,9 @@ def verify(
 ) -> bool:
     """独立校验报告完整性：载荷、签名、密钥任一不符即返回 False。"""
 
-    secret_resolved, _ = _resolve_secret(secret)
+    secret_resolved, insecure = _resolve_secret(secret)
+    if insecure:
+        _enforce_secret_present()
     canon = canonical(payload)
     expected_hash = _hash(canon)
     if expected_hash != record.payload_hash:

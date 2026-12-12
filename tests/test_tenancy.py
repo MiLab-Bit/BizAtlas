@@ -127,6 +127,7 @@ def test_api_isolates_two_registered_users(monkeypatch):
     secret = "tenancy-test-secret-" + "0" * 32
     monkeypatch.setenv("BIZATLAS_AUTH_DISABLED", "false")
     monkeypatch.setenv("BIZATLAS_AUTH_SECRET", secret)
+    monkeypatch.setenv("BIZATLAS_INTEGRITY_SECRET", "tenancy-integrity-" + "0" * 32)
     get_settings.cache_clear()
 
     try:
@@ -163,6 +164,7 @@ def test_api_isolates_two_registered_users(monkeypatch):
     finally:
         monkeypatch.delenv("BIZATLAS_AUTH_DISABLED", raising=False)
         monkeypatch.delenv("BIZATLAS_AUTH_SECRET", raising=False)
+        monkeypatch.delenv("BIZATLAS_INTEGRITY_SECRET", raising=False)
         get_settings.cache_clear()
 
 
