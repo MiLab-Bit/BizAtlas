@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any, Iterable, Protocol, cast, runtime_checkable
 from urllib.parse import urljoin, urlsplit
+from xml.etree import ElementTree as ET
 
 import httpx
 
@@ -377,6 +378,86 @@ class JSONFileConnector(_BaseConnector):
         )
 
 
+def _xml_local(tag: str) -> str:
+    """去掉命名空间前缀，业务字段名不该被 {@uri} 污染。"""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _xml_value(element: ET.Element) -> Any:
+    children = list(element)
+    text = (element.text or "").strip()
+    if not children:
+        attributes = {_xml_local(key): value for key, value in element.attrib.items()}
+        if not attributes:
+            return text
+        if text:
+            attributes["#text"] = text
+        return attributes
+    node: dict[str, Any] = {_xml_local(key): value for key, value in element.attrib.items()}
+    for child in children:
+        key = _xml_local(child.tag)
+        value = _xml_value(child)
+        if key in node:
+            if not isinstance(node[key], list):
+                node[key] = [node[key]]
+            node[key].append(value)
+        else:
+            node[key] = value
+    return node
+
+
+_XML_CONTAINER_TAGS = frozenset(
+    {"record", "records", "item", "items", "entry", "entries", "row", "rows"}
+)
+
+
+def _xml_unwrap_records(value: Any) -> Any:
+    """<records><record>…</record></records> 这类单层包裹摊平成列表。
+
+    单条记录时同名子元素不会变成列表，这里统一成「一条也是列表」，避免结构随条数变化。
+    """
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict) and len(value) == 1:
+        key, inner = next(iter(value.items()))
+        if key.lower() in _XML_CONTAINER_TAGS:
+            if isinstance(inner, list):
+                return inner
+            if isinstance(inner, dict):
+                return [inner]
+    return value
+
+
+class XMLFileConnector(JSONFileConnector):
+    """XML 快照按 JSON 同构读入：子元素成字段，同名子元素成列表，属性并入字段。
+
+    工商、涉诉、招投标数据常见 XML 交付，标准化环节本来就吃字符串，这里只做结构映射。
+    """
+
+    def _load_root(self) -> Any:
+        path = self._file_path()
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError as exc:
+            raise RetryableSourceError(
+                f"XML 数据文件不存在: {path}", detail=str(exc)
+            ) from exc
+        except OSError as exc:
+            raise RetryableSourceError(
+                f"XML 数据文件读取失败: {path}", detail=str(exc)
+            ) from exc
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError as exc:
+            raise SchemaDriftError(f"XML 数据文件无法解析: {path}") from exc
+        mapping = _xml_unwrap_records(_xml_value(root))
+        if isinstance(mapping, dict):
+            # 分节文档 <data><financial><item>…</item></financial></data>：每节内层也摊平
+            for key, value in list(mapping.items()):
+                mapping[key] = _xml_unwrap_records(value)
+        return mapping
+
+
 class CSVFileConnector(_BaseConnector):
     def _load_records(self) -> list[dict[str, Any]]:
         path = self._file_path()
@@ -706,6 +787,8 @@ def build_connector(
         return JSONFileConnector(spec, record_type)
     if spec.adapter == "csv_file":
         return CSVFileConnector(spec, record_type)
+    if spec.adapter == "xml_file":
+        return XMLFileConnector(spec, record_type)
     if spec.adapter == "http_json":
         return HTTPJSONConnector(spec, record_type, transport=transport)
     raise SourceError(f"未知数据源 adapter: {spec.adapter!r}")
@@ -716,6 +799,7 @@ __all__ = [
     "HTTPJSONConnector",
     "JSONFileConnector",
     "SourceConnector",
+    "XMLFileConnector",
     "build_connector",
     "parse_timestamp",
     "records_watermark",

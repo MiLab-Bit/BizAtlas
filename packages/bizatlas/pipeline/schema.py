@@ -182,4 +182,24 @@ CREATE TABLE IF NOT EXISTS pipeline_entities (
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_entities_company
   ON pipeline_entities(org_id, company_id);
+
+-- 指标按「企业 + 指标名」覆盖写入，前一个值否则永久消失：留一份带运行归属的版本，
+-- 才能回答「上一版是多少、哪次运行改的」。只在值或报告期真的变化时追加。
+CREATE TABLE IF NOT EXISTS pipeline_metric_history (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  metric_id TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  value REAL,
+  unit TEXT,
+  as_of TEXT,
+  run_id TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pipeline_metric_history_metric
+  ON pipeline_metric_history(org_id, metric_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pipeline_metric_history_company
+  ON pipeline_metric_history(org_id, company_id, name, created_at DESC);
 """

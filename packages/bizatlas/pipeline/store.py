@@ -340,7 +340,9 @@ class PipelineStore:
         company_id: str | None = existing["company_id"] if existing else None
         targets: list[tuple[str, str]] = []
         if not is_stale:
-            company_id, targets = self._materialize(conn, run["org_id"], record, record_id)
+            company_id, targets = self._materialize(
+                conn, run["org_id"], record, record_id, run_id=run["id"]
+            )
             conn.execute(
                 """UPDATE pipeline_records SET company_key=?, company_id=?, observed_at=?, fingerprint=?,
                    payload_json=?, raw_json=?, warnings_json=?, status='active', last_seen_at=?, last_run_id=?
@@ -369,6 +371,73 @@ class PipelineStore:
             (now, run["id"], run["org_id"], record.source_id, record.record_type, record.external_key),
         )
         return "stale" if is_stale else ("updated" if existing else "inserted"), company_id, targets
+
+    @staticmethod
+    def _record_metric_history(
+        conn: sqlite3.Connection,
+        org_id: str,
+        metric_id: str,
+        company_id: str,
+        name: str,
+        *,
+        value: Any,
+        unit: Any,
+        period: Any,
+        run_id: str | None,
+        record_id: str,
+    ) -> None:
+        """值或报告期没变就不追加，重复全量同步不该把历史灌成噪声。"""
+        if not run_id:
+            return
+        previous = conn.execute(
+            """SELECT value,as_of FROM pipeline_metric_history WHERE org_id=? AND metric_id=?
+               ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+            (org_id, metric_id),
+        ).fetchone()
+        same_period = (previous["as_of"] or None) == (period or None) if previous else False
+        if previous and same_period:
+            try:
+                if float(previous["value"] or 0) == float(value or 0):
+                    return
+            except (TypeError, ValueError):
+                if str(previous["value"]) == str(value):
+                    return
+        history_id = stable_id(
+            "mh", org_id, metric_id, str(value), str(period), run_id, length=32
+        )
+        conn.execute(
+            """INSERT OR IGNORE INTO pipeline_metric_history
+               (id,org_id,metric_id,company_id,name,value,unit,as_of,run_id,record_id,created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                history_id,
+                org_id,
+                metric_id,
+                company_id,
+                name,
+                value,
+                unit,
+                period,
+                run_id,
+                record_id,
+                utc_now(),
+            ),
+        )
+
+    def metric_history(
+        self, org_id: str, company_id: str, name: str, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """SELECT metric_id,value,unit,as_of,run_id,record_id,created_at
+                   FROM pipeline_metric_history WHERE org_id=? AND company_id=? AND name=?
+                   ORDER BY created_at DESC, rowid DESC LIMIT ?""",
+                (org_id, company_id, name, limit),
+            ).fetchall()
+            return [dict(row) for row in rows]
+        finally:
+            conn.close()
 
     @staticmethod
     def _identity_keys(company: dict[str, Any], source_id: str, record_type: str) -> list[str]:
@@ -453,7 +522,13 @@ class PipelineStore:
         return company_id
 
     def _materialize(
-        self, conn: sqlite3.Connection, org_id: str, record: NormalizedRecord, record_id: str
+        self,
+        conn: sqlite3.Connection,
+        org_id: str,
+        record: NormalizedRecord,
+        record_id: str,
+        *,
+        run_id: str | None = None,
     ) -> tuple[str, list[tuple[str, str]]]:
         company_id = self._ensure_company(conn, org_id, record)
         if record.record_type == "company":
@@ -487,6 +562,18 @@ class PipelineStore:
                         VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                         (metric_id, *values),
                     )
+                self._record_metric_history(
+                    conn,
+                    org_id,
+                    metric_id,
+                    company_id,
+                    name,
+                    value=metric["value"],
+                    unit=metric["unit"],
+                    period=period,
+                    run_id=run_id,
+                    record_id=record_id,
+                )
                 targets.append(("financial_metrics", metric_id))
             return company_id, targets
         if record.record_type == "relation":

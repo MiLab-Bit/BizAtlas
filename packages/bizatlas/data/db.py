@@ -228,6 +228,7 @@ TENANT_TABLES = (
     "pipeline_record_targets",
     "pipeline_checkpoints",
     "pipeline_entities",
+    "pipeline_metric_history",
 )
 
 
