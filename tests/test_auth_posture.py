@@ -35,7 +35,11 @@ def test_prod_without_integrity_secret_is_fatal():
     """报告签名密钥缺失：sign() 会回落到仓库里的开发密钥，防篡改等于没有。"""
     with pytest.raises(InsecureConfigError):
         validate_security_settings(
-            Settings(bizatlas_auth_disabled=False, bizatlas_auth_secret="x" * 64)
+            Settings(
+                bizatlas_auth_disabled=False,
+                bizatlas_auth_secret="x" * 64,
+                bizatlas_integrity_secret="",
+            )
         )
 
 
