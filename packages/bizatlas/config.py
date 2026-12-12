@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     # 规则库单独一个 SQLite：规则热更新（NL 编译、确认/停用）与业务写入曾共用同一把
     # 写锁，WAL + busy_timeout 只是缓解。留空则落在业务库同目录的 rules.sqlite。
     bizatlas_rules_db_path: str = ""
+    # 实时数据源（东财 F10 公开财报）：默认关闭。开启后 /v1/companies/{id}/sync-metrics
+    # 与 scripts/sync_live_metrics.py 才会真的出网取数；演示/快照环境保持可复现。
+    bizatlas_live_data_enabled: bool = False
 
     tushare_token: str = ""
     tianyancha_token: str = ""

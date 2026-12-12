@@ -88,6 +88,17 @@ sources:
     retention: 仅缓存分析所需片段并保留原文链接
     refresh: 按需实时调用
 
+  - id: eastmoney
+    name: 东方财富 F10 公开财报指标
+    category: 上市公司财务指标
+    provenance: 东方财富网 F10 公开披露的定期报告财务指标（沪深京 A 股）
+    authorization: 公开披露信息的公开渠道获取，遵守平台条款与调用频次
+    contains_personal_info: "no"
+    personal_info_handling: 仅取主体级财务字段，不涉及自然人信息
+    usage_limit: 仅用于授信分析取数，控制频次并落库标注来源与报告期，不批量镜像、不对外再分发
+    retention: 指标值与来源标识留档，便于回溯报告期
+    refresh: 按需手动/定时同步（BIZATLAS_LIVE_DATA_ENABLED 控制）
+
   - id: akshare
     name: AKShare 财务与行业数据
     category: 财务指标/行业基准

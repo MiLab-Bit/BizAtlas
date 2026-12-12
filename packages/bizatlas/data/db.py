@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS companies (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   industry TEXT,
+  stock_code TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -268,6 +269,11 @@ def init_db(db_path: str | None = None) -> Path:
         # 指标可信度：原先读路径写死 0.95，等于对所有来源统一「高可信」；改为如实落库。
         try:
             conn.execute("ALTER TABLE financial_metrics ADD COLUMN confidence REAL")
+        except sqlite3.OperationalError:
+            pass
+        # 上市公司股票代码：实时数据源据此取财报指标（企业客户可不填）。
+        try:
+            conn.execute("ALTER TABLE companies ADD COLUMN stock_code TEXT")
         except sqlite3.OperationalError:
             pass
         # 双模型槽位：已存在的 model_providers 表补齐 slot 列（默认 'text'）

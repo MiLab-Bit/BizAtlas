@@ -14,6 +14,13 @@ from pydantic import BaseModel, Field
 class CreateCompanyRequest(BaseModel):
     name: str
     industry: str = ""
+    stock_code: str = Field(default="", max_length=16)  # 上市公司代码，如 600519（可空）
+
+
+class SyncMetricsRequest(BaseModel):
+    """从实时数据源（东财 F10 公开财报）同步指标。"""
+
+    stock_code: str = Field(default="", max_length=16)
 
 
 class CompanyEventRequest(BaseModel):
